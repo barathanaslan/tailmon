@@ -532,3 +532,55 @@ repo rename; later phases: ports/ssh/tmux insight, Windows tray.
   `TestFleetKeepsPeersWhenDiscoveryFails` through `/fleet`.
 - Not changed: the agent stays at nice +10; the app is the same except for
   its version.
+
+---
+
+## 2026-11-25 — v0.4.4: one click updates the Mac app
+
+- Owner: the update has to be one click ("tek tıkla güncelleme olması
+  gerek"); 0.4.1's dot only copied a brew command for the Terminal.
+- `SelfUpdate.swift`: the ⋯ menu's "Yeni sürüm X: güncelle" asks GitHub for
+  the latest release, downloads its `Tailmon-X.zip`, compares it with the
+  SHA-256 the release states (the asset's `digest`), unpacks it (ditto),
+  requires this bundle identifier, exactly that version, a newer one than the
+  running copy and a passing `codesign --verify`, swaps it into the bundle's
+  place (`replaceItemAt`), runs `tailmon service install` again when the
+  agent service runs this bundle's binary, and opens the new copy. Until the
+  swap a failure changes nothing and is shown in the header in orange; the
+  brew command is then offered again next to a second try.
+- Which copies: an app bundle the user can write whose agent is its own or
+  not registered yet (the cask's layout). A copy whose agent was installed
+  another way keeps the release-page item: replacing only the app would
+  leave app and agent on different versions.
+- Reopening: a shell waits for the old process to end and runs `open -n`.
+  The first real run used plain `open` and nothing opened: `open` ran 26 ms
+  after the exit, LaunchServices learned of the app's death 58 ms after
+  that, and in between it "launched 0 items" (unified log). `-n` does not
+  depend on that list.
+- The release check is hourly instead of daily (ten minutes after a failed
+  request), so a release shows on the next menu open within the hour.
+- Cask: `auto_updates true`, so a bare `brew upgrade` no longer reinstalls a
+  copy that already updated itself.
+- `TAILMON_UPDATE_NOW=1` in the app's environment installs a newer release at
+  launch without the click; that is how the path is run from a shell.
+- Checked for real on the mini: a copy of this code stamped 0.4.2, agent
+  registered from the bundle, `open --env TAILMON_UPDATE_NOW=1`: it fetched
+  the published 0.4.3, replaced itself, the agent answered as 0.4.3 and the
+  new copy was up 13 s after the launch (12 of them are `service install`
+  waiting for launchd to drop the old job). With the agent in ~/bin it
+  logged that it does not replace itself and changed nothing.
+- Tests: `SelfUpdateTests` (archive parsing, which copies, the path from an
+  archive to a replaced stand-in app with real ditto/codesign, bad archives
+  change nothing, the reopen waits for the old process).
+- Not seen: the click itself in the real menu, and the two header lines
+  while it runs; the menu cannot be clicked from a shell.
+- The mini now has the cask's layout without brew: agent service from
+  `/Applications/Tailmon.app/Contents/Resources/tailmon`, `~/bin/tailmon` a
+  link to it. `menubar/install.sh` followed by `tailmon service install
+  --bin <that path>` installs a local build there.
+- Windows and Linux have no Tailmon app to click in; their agents are
+  updated by hand as before (the agent takes no commands from the tailnet).
+- `V3Tests.testLiveLocalSampler` (not touched here) failed in one full run
+  and in one of three runs alone on the busy mini: no CPU figure after the
+  0.3 s wait.
+

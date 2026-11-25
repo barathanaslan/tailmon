@@ -46,7 +46,12 @@ final class FleetModel: ObservableObject {
     @Published private(set) var update: UpdateNotice?
     /// One line shown in the header for a few seconds after an action.
     @Published private(set) var flash: String?
+    /// The one-click update while it runs or after it failed (SelfUpdate.swift).
+    @Published private(set) var updateStatus: UpdateStatus?
+    /// Whether this copy can replace itself; looked up when the menu opens.
+    @Published private(set) var canSelfUpdate = false
     private var updateTask: Task<Void, Never>?
+    private var installTask: Task<Void, Never>?
     private var lastUpdateAttempt: Date?
     /// Tests and snapshots: nothing is saved, fetched or timed.
     private let isPreview: Bool
@@ -142,6 +147,7 @@ final class FleetModel: ObservableObject {
             self?.log.line(msg)
             self?.refreshFleet(force: true)
         }
+        updateNowIfAsked()
     }
 
     private func makeTimer(_ interval: TimeInterval, _ body: @escaping @MainActor (FleetModel) -> Void) -> Timer {
@@ -163,6 +169,7 @@ final class FleetModel: ObservableObject {
         if menuOpen {
             estimateRoom()
             checkForUpdate()
+            refreshCanSelfUpdate()
             refreshLoginItemState()
             refreshLabel() // fresh native numbers for the local card right away
             refreshFleet()
@@ -171,6 +178,7 @@ final class FleetModel: ObservableObject {
             // Nobody is looking: drop an in-flight request.
             fleetTask?.cancel()
             fleetTask = nil
+            if case .failed = updateStatus { updateStatus = nil } // read; the log keeps it
         }
     }
 
@@ -205,7 +213,7 @@ final class FleetModel: ObservableObject {
     }
 
     /// Menu just opened: ask GitHub for the latest release if the last answer
-    /// is older than a day. One request, nothing while the menu is closed.
+    /// is older than an hour. One request, nothing while the menu is closed.
     private func checkForUpdate(now: Date = Date()) {
         guard updateTask == nil, let current = Self.currentVersion,
               UpdateCheck.isDue(now: now, lastChecked: UpdateCheck.lastChecked(), lastAttempt: lastUpdateAttempt)
@@ -226,6 +234,95 @@ final class FleetModel: ObservableObject {
     func setLatest(_ latest: UpdateNotice?, current: String?) {
         let next = UpdateCheck.notice(latest: latest, current: current)
         if next != update { update = next }
+        refreshCanSelfUpdate() // the answer may arrive after the menu opened
+    }
+
+    // MARK: - One-click update
+
+    enum UpdateStatus: Equatable {
+        case working(String) // header line while it runs
+        case failed(String) // header line until the menu closes
+    }
+
+    var updating: Bool {
+        if case .working = updateStatus { return true }
+        return false
+    }
+
+    var updateFailed: Bool {
+        if case .failed = updateStatus { return true }
+        return false
+    }
+
+    private func refreshCanSelfUpdate() {
+        // One small file read, only when there is something to install.
+        guard !isPreview, update != nil else { return }
+        let can = SelfUpdate.canReplace(bundle: Bundle.main.bundleURL, service: SelfUpdate.agentService())
+        if can != canSelfUpdate { canSelfUpdate = can }
+    }
+
+    /// The click on "Yeni sürüm X: güncelle": fetch the release's app, check
+    /// it, put it in this copy's place, restart the agent when it is this
+    /// bundle's, and open the new copy. A failure before the swap leaves
+    /// everything as it was and is shown in the header.
+    func installUpdate() {
+        guard installTask == nil, !isPreview, let notice = update, let current = Self.currentVersion,
+              let bundleID = Bundle.main.bundleIdentifier else { return }
+        let bundle = Bundle.main.bundleURL
+        let service = SelfUpdate.agentService()
+        guard SelfUpdate.canReplace(bundle: bundle, service: service) else { return }
+        updateStatus = .working("\(notice.version) indiriliyor…")
+        log.line("update: installing \(notice.version) over \(current)")
+        let download = URLSessionConfiguration.ephemeral
+        download.timeoutIntervalForRequest = 30
+        download.timeoutIntervalForResource = 300
+        let session = URLSession(configuration: download)
+        installTask = Task { [weak self] in
+            defer { session.invalidateAndCancel() }
+            var work: URL?
+            defer { if let work { try? FileManager.default.removeItem(at: work) } }
+            do {
+                guard let archive = await SelfUpdate.fetchArchive(session) else { throw SelfUpdateError.noArchive }
+                let folder = try SelfUpdate.workFolder(for: bundle)
+                work = folder
+                let app = try await SelfUpdate.prepare(
+                    archive, bundleID: bundleID, current: current, work: folder, session: session)
+                self?.updateStatus = .working("\(archive.version) kuruluyor…")
+                try SelfUpdate.replace(bundle: bundle, with: app)
+                self?.log.line("update: \(archive.version) is in place at \(bundle.path)")
+                if let service, SelfUpdate.agentIsInside(bundle, service: service) {
+                    let line = await Task.detached { SelfUpdate.restartAgent(service: service) }.value
+                    self?.log.line("update: \(line)")
+                }
+                try SelfUpdate.relaunch(bundle: bundle, afterExitOf: ProcessInfo.processInfo.processIdentifier)
+                self?.log.line("update: quitting; the new copy opens next")
+                NSApplication.shared.terminate(nil)
+            } catch {
+                let why = (error as? SelfUpdateError)?.text ?? error.localizedDescription
+                self?.log.line("update: failed: \(why)")
+                self?.updateStatus = .failed("güncellenemedi: \(why)")
+                self?.installTask = nil
+            }
+        }
+    }
+
+    /// `TAILMON_UPDATE_NOW=1` in the environment: install a newer release at
+    /// launch without the click. This is how the whole path is exercised from
+    /// a shell (the menu cannot be clicked from one).
+    private func updateNowIfAsked() {
+        guard ProcessInfo.processInfo.environment["TAILMON_UPDATE_NOW"] == "1",
+              let current = Self.currentVersion else { return }
+        let session = fleetSession
+        Task { [weak self] in
+            let latest = await UpdateCheck.fetch(session)
+            guard let self else { return }
+            self.setLatest(latest, current: current)
+            self.log.line("update: TAILMON_UPDATE_NOW, latest \(latest?.version ?? "unknown"), this copy \(current)")
+            if self.update != nil, !self.canSelfUpdate {
+                self.log.line("update: this copy does not replace itself (its agent is installed elsewhere, or the bundle is not writable)")
+            }
+            self.installUpdate()
+        }
     }
 
     var upgradeCommand: String? { UpdateCheck.upgradeCommand() }
