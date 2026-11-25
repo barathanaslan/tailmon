@@ -8,6 +8,9 @@ cask "tailmon-app" do
   desc "Menu bar monitor for a Tailscale fleet, with the tailmon agent built in"
   homepage "https://github.com/barathanaslan/tailmon"
 
+  # The app replaces itself from its own menu (SelfUpdate.swift), so a bare
+  # `brew upgrade` leaves it alone; naming the cask still upgrades it.
+  auto_updates true
   depends_on arch: :arm64
   depends_on macos: :sonoma
 

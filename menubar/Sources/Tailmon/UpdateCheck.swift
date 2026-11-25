@@ -1,10 +1,13 @@
 // A newer release shows as a small dot on the ⋯ (owner's pick, 2026-11-19).
-// Nothing updates by itself: the ⋯ menu then offers the upgrade command for
-// the way this copy was installed, and the release page.
+// Nothing updates without a click: the ⋯ menu then offers "güncelle"
+// (SelfUpdate.swift) where this copy can replace itself, the upgrade command
+// for the way it was installed where it cannot, and the release page.
 //
-// Cost: one small HTTPS request to GitHub, at most once a day, and only when
-// the menu is opened — never from the menu-closed path. It is the app's only
-// request outside the tailnet, and it carries nothing but the repository name.
+// Cost: one small HTTPS request to GitHub, at most once an hour, and only
+// when the menu is opened — never from the menu-closed path. Until the click
+// on "güncelle" it is the app's only request outside the tailnet, and it
+// carries nothing but the repository name. (Once a day until 0.4.3: a release
+// then took up to a day to show on a Mac that had just looked.)
 import Foundation
 
 /// A release newer than the running copy.
@@ -15,10 +18,10 @@ struct UpdateNotice: Equatable {
 
 enum UpdateCheck {
     static let latestURL = URL(string: "https://api.github.com/repos/barathanaslan/tailmon/releases/latest")!
-    /// A found answer is good for a day.
-    static let interval: TimeInterval = 86_400
+    /// A found answer is good for an hour.
+    static let interval: TimeInterval = 3_600
     /// A failed request (offline, rate limit) is not repeated on every menu open.
-    static let retryAfterFailure: TimeInterval = 3_600
+    static let retryAfterFailure: TimeInterval = 600
 
     /// Numeric, part by part: "0.10.0" is newer than "0.9.3". A leading "v",
     /// a missing part ("0.4" == "0.4.0") and a suffix ("0.4.1-rc1" counts as
@@ -100,8 +103,8 @@ enum UpdateCheck {
         d.set(latest.page.absoluteString, forKey: pageKey)
     }
 
-    /// Whether a request is due: none in the last day, and no failed one in
-    /// the last hour.
+    /// Whether a request is due: none in the last hour, and no failed one in
+    /// the last ten minutes.
     static func isDue(now: Date, lastChecked: Date?, lastAttempt: Date?) -> Bool {
         if let lastChecked, now.timeIntervalSince(lastChecked) < interval { return false }
         if let lastAttempt, now.timeIntervalSince(lastAttempt) < retryAfterFailure { return false }

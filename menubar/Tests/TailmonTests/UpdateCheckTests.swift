@@ -39,15 +39,15 @@ final class UpdateCheckTests: XCTestCase {
         XCTAssertNil(UpdateCheck.notice(latest: nil, current: "0.4.0"))
     }
 
-    func testAtMostOneRequestADay() {
+    func testAtMostOneRequestAnHour() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         XCTAssertTrue(UpdateCheck.isDue(now: now, lastChecked: nil, lastAttempt: nil))
-        XCTAssertFalse(UpdateCheck.isDue(now: now, lastChecked: now.addingTimeInterval(-3_600), lastAttempt: nil))
-        XCTAssertFalse(UpdateCheck.isDue(now: now, lastChecked: now.addingTimeInterval(-86_399), lastAttempt: nil))
-        XCTAssertTrue(UpdateCheck.isDue(now: now, lastChecked: now.addingTimeInterval(-86_401), lastAttempt: nil))
+        XCTAssertFalse(UpdateCheck.isDue(now: now, lastChecked: now.addingTimeInterval(-60), lastAttempt: nil))
+        XCTAssertFalse(UpdateCheck.isDue(now: now, lastChecked: now.addingTimeInterval(-3_599), lastAttempt: nil))
+        XCTAssertTrue(UpdateCheck.isDue(now: now, lastChecked: now.addingTimeInterval(-3_601), lastAttempt: nil))
         // A failed request is not repeated on every menu open.
         XCTAssertFalse(UpdateCheck.isDue(now: now, lastChecked: nil, lastAttempt: now.addingTimeInterval(-60)))
-        XCTAssertTrue(UpdateCheck.isDue(now: now, lastChecked: nil, lastAttempt: now.addingTimeInterval(-3_601)))
+        XCTAssertTrue(UpdateCheck.isDue(now: now, lastChecked: nil, lastAttempt: now.addingTimeInterval(-601)))
     }
 
     func testLastAnswerRoundTrips() throws {

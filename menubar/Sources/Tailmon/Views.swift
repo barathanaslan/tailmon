@@ -89,7 +89,15 @@ struct FleetView: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text("Tailmon").font(.system(size: 13, weight: .semibold))
-            if let flash = model.flash {
+            if let status = model.updateStatus {
+                switch status {
+                case .working(let text):
+                    Text(text).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                case .failed(let text):
+                    Text(text).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(1)
+                        .help(text)
+                }
+            } else if let flash = model.flash {
                 Text(flash).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             } else if !model.hosts.isEmpty {
                 Text(summary).font(.system(size: 11)).foregroundStyle(.secondary)
@@ -155,10 +163,21 @@ struct FleetView: View {
     private var realMenu: some View {
         Menu {
             if let update = model.update {
-                if model.upgradeCommand != nil {
-                    Button("Yeni sürüm \(update.version): komutu kopyala") {
+                // One click when this copy can replace itself; the brew
+                // command where it cannot, or after a failed try; the
+                // release page always.
+                if model.updating {
+                    Button("\(update.version) kuruluyor…") {}.disabled(true)
+                } else if model.canSelfUpdate {
+                    Button("Yeni sürüm \(update.version): güncelle") { model.installUpdate() }
+                }
+                let offerCommand = model.upgradeCommand != nil && (!model.canSelfUpdate || model.updateFailed)
+                if offerCommand {
+                    Button(model.canSelfUpdate ? "Komutu kopyala (brew)" : "Yeni sürüm \(update.version): komutu kopyala") {
                         model.copyUpgradeCommand()
                     }
+                }
+                if model.canSelfUpdate || offerCommand {
                     Button("Sürüm notlarını aç") { model.openReleasePage() }
                 } else {
                     Button("Yeni sürüm \(update.version): sürüm sayfasını aç") { model.openReleasePage() }
