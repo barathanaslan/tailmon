@@ -171,7 +171,7 @@ class MonitorService : Service() {
         for ((s, job) in jobs) {
             val r = try { job.get(5, TimeUnit.SECONDS) } catch (e: Exception) { Result.failure(e) }
             val at = System.currentTimeMillis()
-            r.fold({ s.succeed(it, at) }, { s.fail(it, at) })
+            r.fold({ s.succeed(it, at); Prefs.rememberOs(this, s.machine, it.os) }, { s.fail(it, at) })
         }
         Store.lastFetchAt = System.currentTimeMillis()
         Log.d(TAG, "fetched ${jobs.size}/${Store.states.size} (fg=$foreground)")

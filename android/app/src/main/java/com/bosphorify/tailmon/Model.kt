@@ -8,7 +8,7 @@ import java.time.OffsetDateTime
 data class Machine(val name: String, val addr: String)
 
 object Prefs {
-    const val DEFAULT_HOSTS = "mini 100.108.255.119\nbox 100.95.91.27\nmacbook 100.80.159.96"
+    const val DEFAULT_HOSTS = "barathans-mini 100.108.255.119\nbarathans-5090 100.95.91.27\nbarathans-macbook 100.80.159.96"
     const val DEFAULT_INTERVAL = 5
 
     private fun sp(c: Context) = c.getSharedPreferences("tailmon", Context.MODE_PRIVATE)
@@ -22,6 +22,12 @@ object Prefs {
         sp(c).edit().putString("hosts", hosts.trim()).putInt("interval", interval.coerceIn(2, 600)).apply()
 
     fun setEnabled(c: Context, on: Boolean) = sp(c).edit().putBoolean("enabled", on).apply()
+
+    /** Last OS seen per machine, so an offline card still says "macOS". */
+    fun lastOs(c: Context, m: Machine): String? = sp(c).getString("os:${m.addr}", null)
+    fun rememberOs(c: Context, m: Machine, os: String?) {
+        if (os != null && os != lastOs(c, m)) sp(c).edit().putString("os:${m.addr}", os).apply()
+    }
 
     /** One machine per line: "name address" (address may carry a port; 7020 otherwise). */
     fun parseHosts(text: String): List<Machine> = text.lines().mapNotNull { line ->
@@ -39,27 +45,38 @@ data class Gpu(
     val vramTotalMb: Double?,
     val tempC: Double?,
     val powerW: Double?,
-    val unified: Boolean,
+    val fanPct: Double?,
+    val unified: Boolean?,
 )
 
-data class Disk(val mount: String, val freeGb: Double, val totalGb: Double, val stale: Boolean)
+data class Disk(
+    val mount: String,
+    val label: String?,
+    val freeGb: Double,
+    val totalGb: Double,
+    val usedGb: Double,
+)
+
+data class Proc(val name: String, val cpuPct: Double, val memMb: Double, val command: String?)
 
 /** The parts of an agent's /stats reply that the widget shows. */
 data class Stats(
     val host: String,
+    val os: String?,
     val sampledAtMs: Long,
     val uptimeSec: Long?,
-    val cpuPct: Double?,
-    val cores: Int?,
-    val memTotalMb: Double?,
-    val memUsedMb: Double?,
+    val cpuPct: Double,
+    val memTotalMb: Double,
+    val memUsedMb: Double,
+    val swapMb: Double?,
     val pressure: String?,
     val gpus: List<Gpu>,
     val disks: List<Disk>,
     val rxBytes: Long?,
     val txBytes: Long?,
-    val topName: String?,
-    val topCpu: Double?,
+    val readBytes: Long?,
+    val writeBytes: Long?,
+    val procs: List<Proc>,
 ) {
     companion object {
         private fun JSONObject.num(k: String): Double? =
@@ -68,50 +85,65 @@ data class Stats(
         private fun JSONObject.str(k: String): String? =
             if (!has(k) || isNull(k)) null else optString(k)
 
+        private fun JSONObject.bool(k: String): Boolean? =
+            if (!has(k) || isNull(k)) null else optBoolean(k)
+
         fun parse(j: JSONObject): Stats {
             val cpu = j.optJSONObject("cpu") ?: JSONObject()
             val mem = j.optJSONObject("mem") ?: JSONObject()
             val net = j.optJSONObject("net") ?: JSONObject()
+            val io = j.optJSONObject("disk_io") ?: JSONObject()
             val gpus = j.optJSONArray("gpu")?.let { a ->
                 (0 until a.length()).map { i ->
                     val g = a.getJSONObject(i)
                     Gpu(
                         g.optString("name"), g.num("util_pct"), g.num("vram_used_mb"),
                         g.num("vram_total_mb"), g.num("temp_c"), g.num("power_w"),
-                        g.optBoolean("unified", false),
+                        g.num("fan_pct"), g.bool("unified"),
                     )
                 }
             } ?: emptyList()
             val disks = j.optJSONArray("disks")?.let { a ->
                 (0 until a.length()).map { i ->
                     val d = a.getJSONObject(i)
-                    Disk(d.optString("mount"), d.num("free_gb") ?: 0.0, d.num("total_gb") ?: 0.0,
-                        d.optBoolean("stale", false))
+                    val total = d.num("total_gb") ?: 0.0
+                    val free = d.num("free_gb") ?: 0.0
+                    Disk(d.optString("mount"), d.str("label"), free, total, d.num("used_gb") ?: (total - free))
                 }
             } ?: emptyList()
-            val top = j.optJSONArray("top_procs")?.optJSONObject(0)
+            val procs = j.optJSONArray("top_procs")?.let { a ->
+                (0 until a.length()).map { i ->
+                    val p = a.getJSONObject(i)
+                    Proc(p.optString("name"), p.num("cpu_pct") ?: 0.0, p.num("mem_mb") ?: 0.0, p.str("command"))
+                }
+            } ?: emptyList()
             val sampled = j.str("sampled_at")?.let {
                 runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull()
             } ?: System.currentTimeMillis()
             return Stats(
                 host = j.optString("host"),
+                os = j.str("os"),
                 sampledAtMs = sampled,
                 uptimeSec = j.num("uptime_sec")?.toLong(),
-                cpuPct = cpu.num("percent"),
-                cores = cpu.num("cores")?.toInt(),
-                memTotalMb = mem.num("total_mb"),
-                memUsedMb = mem.num("used_mb"),
+                cpuPct = cpu.num("percent") ?: 0.0,
+                memTotalMb = mem.num("total_mb") ?: 0.0,
+                memUsedMb = mem.num("used_mb") ?: 0.0,
+                swapMb = mem.num("swap_used_mb"),
                 pressure = mem.str("pressure"),
                 gpus = gpus,
                 disks = disks,
                 rxBytes = net.num("rx_bytes")?.toLong(),
                 txBytes = net.num("tx_bytes")?.toLong(),
-                topName = top?.str("name"),
-                topCpu = top?.num("cpu_pct"),
+                readBytes = io.num("read_bytes")?.toLong(),
+                writeBytes = io.num("write_bytes")?.toLong(),
+                procs = procs,
             )
         }
     }
 }
+
+/** Bytes per second between two samples (desktop Rates). */
+data class Rates(val netRx: Double, val netTx: Double, val diskRead: Double?, val diskWrite: Double?)
 
 /** What the phone currently knows about one machine. */
 class MachineState(val machine: Machine) {
@@ -121,19 +153,20 @@ class MachineState(val machine: Machine) {
     var okAt = 0L
     var failAt = 0L
     var error: String? = null
-    var rxRate: Double? = null
-    var txRate: Double? = null
+    var rates: Rates? = null
 
     fun succeed(s: Stats, now: Long) {
         val prev = stats
-        if (prev != null && s.rxBytes != null && prev.rxBytes != null && s.txBytes != null && prev.txBytes != null) {
+        if (prev != null && s.sampledAtMs == prev.sampledAtMs) {
+            // The agent served its cached sample again: keep the last rates.
+        } else if (prev != null && online) {
             val dt = (s.sampledAtMs - prev.sampledAtMs) / 1000.0
-            if (dt > 0.5) {
-                rxRate = ((s.rxBytes - prev.rxBytes) / dt).takeIf { it >= 0 }
-                txRate = ((s.txBytes - prev.txBytes) / dt).takeIf { it >= 0 }
-            }
+            fun r(a: Long?, b: Long?) = if (a != null && b != null && dt > 0.5 && a >= b) (a - b) / dt else null
+            val rx = r(s.rxBytes, prev.rxBytes)
+            val tx = r(s.txBytes, prev.txBytes)
+            rates = if (rx != null && tx != null) Rates(rx, tx, r(s.readBytes, prev.readBytes), r(s.writeBytes, prev.writeBytes)) else null
         } else {
-            rxRate = null; txRate = null
+            rates = null
         }
         stats = s; online = true; tried = true; okAt = now; error = null
     }
@@ -141,7 +174,7 @@ class MachineState(val machine: Machine) {
     fun fail(e: Throwable, now: Long) {
         online = false; tried = true; failAt = now
         error = e.message ?: e.javaClass.simpleName
-        rxRate = null; txRate = null
+        rates = null
     }
 }
 

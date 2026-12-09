@@ -1,9 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The desktop app's palette (menubar/Sources/Tailmon/Views.swift, Palette) and its dark-menu greys. -->
 <resources>
-    <color name="bg">#FF000000</color>
-    <color name="card">#FF111111</color>
-    <color name="track">#FF2A2A2A</color>
-    <color name="fg">#FFFFFFFF</color>
-    <color name="dim">#FF8A8A8A</color>
-    <color name="warn">#FFD71921</color>
+    <color name="window">#FF26272B</color>
+    <color name="card">#FF333437</color>
+    <color name="card_off">#FF2D2E31</color>
+    <color name="track">#FF3A3B41</color>
+    <color name="text">#FFF4F4F6</color>
+    <color name="text_dim">#9EF4F4F6</color>
+    <color name="secondary">#FF9F9FA3</color>
+    <color name="tertiary">#FF6E6F74</color>
+    <color name="live">#FF3FBF6A</color>
+    <color name="off">#FF6E6F74</color>
+    <color name="orange">#FFFF9F0A</color>
+    <color name="cpu">#FF3F6FC4</color>
+    <color name="ram">#FF2E8A52</color>
+    <color name="swap">#FF55705F</color>
+    <color name="ram_warn">#FFA8661A</color>
+    <color name="ram_critical">#FFA83A32</color>
+    <color name="gpu">#FF7D4CC0</color>
+    <color name="vram">#FF5B4282</color>
+    <color name="disk">#FF2F7F8B</color>
+    <color name="proc">#FF4A4C55</color>
 </resources>
