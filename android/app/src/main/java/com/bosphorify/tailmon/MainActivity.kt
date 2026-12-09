@@ -47,11 +47,11 @@ class MainActivity : Activity() {
         }.also { col.addView(it) }
 
         text("Tailmon", 28f, 0xFFFFFFFF.toInt()).typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        text("Reads each machine's stats over Tailscale. Nothing on this phone listens for connections.")
+        text("Reads the mini's Tailmon summary of all machines over Tailscale. Nothing on this phone listens for connections.")
 
-        text("Machines: name and Tailscale IP, one per line", top = 18)
+        text("Source: the mini's address, then its name", top = 18)
         hosts = EditText(this).apply {
-            setText(Prefs.hostsText(this@MainActivity))
+            setText(Prefs.sourceText(this@MainActivity))
             typeface = Typeface.MONOSPACE
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setTextColor(0xFFFFFFFF.toInt())
@@ -70,7 +70,6 @@ class MainActivity : Activity() {
             setOnClickListener {
                 Prefs.save(this@MainActivity, hosts.text.toString(), interval.text.toString().toIntOrNull() ?: Prefs.DEFAULT_INTERVAL)
                 interval.setText(Prefs.intervalSec(this@MainActivity).toString())
-                Store.sync(Prefs.machines(this@MainActivity))
                 refreshNow()
             }
         })

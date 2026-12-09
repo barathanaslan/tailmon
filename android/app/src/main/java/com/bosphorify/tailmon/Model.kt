@@ -4,38 +4,35 @@ import android.content.Context
 import org.json.JSONObject
 import java.time.OffsetDateTime
 
-/** A machine to watch: a display name and its agent's address on the tailnet. */
+/** A machine as the fleet summary names it. */
 data class Machine(val name: String, val addr: String)
 
 object Prefs {
-    const val DEFAULT_HOSTS = "barathans-mini 100.108.255.119\nbarathans-5090 100.95.91.27\nbarathans-macbook 100.80.159.96"
+    /**
+     * Where the fleet summary comes from: "address name". The phone's tailnet rules only reach the
+     * mini on 8443, where `tailscale serve --http=8443 --set-path /fleet` forwards to the mini's
+     * tailmon agent. Serve answers by host name, and the phone has no MagicDNS, so the app
+     * connects to the address and sends the name as the Host header.
+     */
+    const val DEFAULT_SOURCE = "100.108.255.119:8443 barathans-mini.taile11703.ts.net:8443"
     const val DEFAULT_INTERVAL = 5
 
     private fun sp(c: Context) = c.getSharedPreferences("tailmon", Context.MODE_PRIVATE)
 
-    fun hostsText(c: Context): String = sp(c).getString("hosts", DEFAULT_HOSTS) ?: DEFAULT_HOSTS
-    fun machines(c: Context): List<Machine> = parseHosts(hostsText(c))
+    fun sourceText(c: Context): String = sp(c).getString("source", DEFAULT_SOURCE) ?: DEFAULT_SOURCE
     fun intervalSec(c: Context): Int = sp(c).getInt("interval", DEFAULT_INTERVAL).coerceIn(2, 600)
     fun enabled(c: Context): Boolean = sp(c).getBoolean("enabled", false)
 
-    fun save(c: Context, hosts: String, interval: Int) =
-        sp(c).edit().putString("hosts", hosts.trim()).putInt("interval", interval.coerceIn(2, 600)).apply()
+    /** (address, Host header) */
+    fun source(c: Context): Pair<String, String> {
+        val parts = sourceText(c).trim().split(Regex("\\s+"))
+        return parts[0] to (parts.getOrNull(1) ?: parts[0])
+    }
+
+    fun save(c: Context, source: String, interval: Int) =
+        sp(c).edit().putString("source", source.trim()).putInt("interval", interval.coerceIn(2, 600)).apply()
 
     fun setEnabled(c: Context, on: Boolean) = sp(c).edit().putBoolean("enabled", on).apply()
-
-    /** Last OS seen per machine, so an offline card still says "macOS". */
-    fun lastOs(c: Context, m: Machine): String? = sp(c).getString("os:${m.addr}", null)
-    fun rememberOs(c: Context, m: Machine, os: String?) {
-        if (os != null && os != lastOs(c, m)) sp(c).edit().putString("os:${m.addr}", os).apply()
-    }
-
-    /** One machine per line: "name address" (address may carry a port; 7020 otherwise). */
-    fun parseHosts(text: String): List<Machine> = text.lines().mapNotNull { line ->
-        val parts = line.trim().split(Regex("\\s+"))
-        if (parts.size < 2 || parts[0].startsWith("#")) return@mapNotNull null
-        val addr = if (parts[1].contains(':')) parts[1] else "${parts[1]}:7020"
-        Machine(parts[0], addr)
-    }
 }
 
 data class Gpu(
@@ -147,6 +144,7 @@ data class Rates(val netRx: Double, val netTx: Double, val diskRead: Double?, va
 
 /** What the phone currently knows about one machine. */
 class MachineState(val machine: Machine) {
+    var os: String? = null
     var stats: Stats? = null
     var online = false
     var tried = false
@@ -171,6 +169,11 @@ class MachineState(val machine: Machine) {
         stats = s; online = true; tried = true; okAt = now; error = null
     }
 
+    /** The fleet lists the machine but its agent did not answer the mini. */
+    fun offline(now: Long) {
+        online = false; tried = true; failAt = now; error = null; rates = null
+    }
+
     fun fail(e: Throwable, now: Long) {
         online = false; tried = true; failAt = now
         error = e.message ?: e.javaClass.simpleName
@@ -183,6 +186,7 @@ object Store {
     @Volatile var states: List<MachineState> = emptyList()
     @Volatile var lastFetchAt = 0L
     @Volatile var serviceRunning = false
+    @Volatile var fleetError: String? = null
     @Volatile var listener: (() -> Unit)? = null
 
     @Synchronized

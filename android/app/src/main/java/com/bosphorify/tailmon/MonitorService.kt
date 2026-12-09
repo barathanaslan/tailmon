@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit
  *  - screen off or locked: nothing runs (no timer, no network);
  *  - another app in front: a cheap local check every 1.5 s, no network;
  *  - home screen (or this app) in front: one fetch every N seconds.
- * Machines that did not answer are retried at most once a minute (a tap retries at once).
+ * One request per update: the mini's fleet summary, which covers every machine.
  */
 class MonitorService : Service() {
     companion object {
@@ -37,7 +37,6 @@ class MonitorService : Service() {
         private const val TAG = "Tailmon"
         private const val CHANNEL = "monitor"
         private const val TICK_MS = 1500L
-        private const val OFFLINE_RETRY_MS = 60_000L
 
         fun start(ctx: Context) {
             ctx.startForegroundService(Intent(ctx, MonitorService::class.java))
@@ -163,18 +162,23 @@ class MonitorService : Service() {
         return fg in launchers || fg == packageName
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun fetch(force: Boolean) {
-        Store.sync(Prefs.machines(this))
-        val now = System.currentTimeMillis()
-        val due = Store.states.filter { force || it.online || now - it.failAt >= OFFLINE_RETRY_MS }
-        val jobs = due.map { s -> s to pool.submit(Callable { runCatching { Fetcher.stats(s.machine) } }) }
-        for ((s, job) in jobs) {
-            val r = try { job.get(5, TimeUnit.SECONDS) } catch (e: Exception) { Result.failure(e) }
-            val at = System.currentTimeMillis()
-            r.fold({ s.succeed(it, at); Prefs.rememberOs(this, s.machine, it.os) }, { s.fail(it, at) })
-        }
+        val r = runCatching { Fetcher.fleet(this) }
+        val at = System.currentTimeMillis()
+        r.fold({ hosts ->
+            Store.sync(hosts.map { Machine(it.host, it.ip) })
+            for ((s, h) in Store.states.zip(hosts)) {
+                s.os = h.os ?: h.stats?.os ?: s.os
+                if (h.status == "live" && h.stats != null) s.succeed(h.stats, at) else s.offline(at)
+            }
+            Store.fleetError = null
+        }, { e ->
+            Store.fleetError = e.message ?: e.javaClass.simpleName
+            Store.states.forEach { it.fail(e, at) }
+        })
         Store.lastFetchAt = System.currentTimeMillis()
-        Log.d(TAG, "fetched ${jobs.size}/${Store.states.size} (fg=$foreground)")
+        Log.d(TAG, "fleet: ${Store.states.count { it.online }}/${Store.states.size} live, error=${Store.fleetError} (fg=$foreground)")
         Render.push(this)
         Store.changed()
     }

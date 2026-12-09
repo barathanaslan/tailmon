@@ -547,3 +547,8 @@ Not yet seen on the real phone (Nothing Phone 3a, Nothing launcher). See `androi
 RAM + swap segment, joined GPU pair, a bar per disk, rates line, process list, Turkish strings
 (`Fmt.kt` ports `Format.swift`). It fits its height like the desktop: the last full cards become
 one-line cards, then leftover room fills process rows.
+
+0.3.0 (same day, installed on the real phone over USB from the MacBook): the tailnet policy lets the
+phone reach only mini:8443 (a policy test denies phone -> :7020), so the app now reads the mini's
+`/fleet` through `tailscale serve --http=8443 --set-path /fleet` (owner's OK), one request per update.
+Logged on the phone: "fleet: 3/3 live". See `android/README.md`.
