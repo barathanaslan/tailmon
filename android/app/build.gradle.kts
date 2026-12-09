@@ -20,8 +20,8 @@ android {
         applicationId = "com.bosphorify.tailmon"
         minSdk = 31
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4.0"
     }
 
     signingConfigs {
@@ -42,6 +42,7 @@ android {
             if (keyProps.isNotEmpty()) signingConfig = signingConfigs.getByName("release")
         }
     }
+    buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

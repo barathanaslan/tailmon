@@ -7,7 +7,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /** One machine in the mini agent's /fleet report. */
-data class FleetHost(val host: String, val ip: String, val os: String?, val status: String, val stats: Stats?)
+data class FleetHost(val host: String, val ip: String, val os: String?, val status: String, val source: String, val stats: Stats?)
 
 object Fetcher {
     /** GET /fleet?top=6 from the mini (see Prefs.DEFAULT_SOURCE). Throws on any failure. */
@@ -34,6 +34,7 @@ object Fetcher {
                 ip = h.optString("ip"),
                 os = h.optString("os").ifEmpty { null },
                 status = h.optString("status"),
+                source = h.optString("source"),
                 stats = h.optJSONObject("stats")?.let { Stats.parse(it) },
             )
         }

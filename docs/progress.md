@@ -552,3 +552,11 @@ one-line cards, then leftover room fills process rows.
 phone reach only mini:8443 (a policy test denies phone -> :7020), so the app now reads the mini's
 `/fleet` through `tailscale serve --http=8443 --set-path /fleet` (owner's OK), one request per update.
 Logged on the phone: "fleet: 3/3 live". See `android/README.md`.
+
+0.4.0 (same day, on the phone): behaves like the desktop dropdown. Widget: a card header tap opens or
+closes the card, "Süreçler" opens or closes the process list (open by default on the report's local
+machine), the title row opens the app; cards open top-down while they fit (CardLayout.plan port,
+pins kept as on the desktop: `Arrangement.kt`). App = the dropdown full screen, same renderer, with
+the ⋯ menu (Açılışta başlat, Logu göster, Cihazları düzenle…, Ayarlar…, Tailmon'u durdur), the edit
+list (arrows + eye), a capped log, and a settings page for the phone-only items. Checked on the
+phone by screenshots: toggles, menu, edit list, settings. Not yet: update item (part 2).

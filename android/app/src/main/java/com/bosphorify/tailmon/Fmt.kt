@@ -58,6 +58,18 @@ object Fmt {
         }
     }
 
+    /** "2 sn önce", "3 dk önce". */
+    fun age(sec: Long): String = if (sec < 60) "$sec sn önce" else "${sec / 60} dk önce"
+
+    /** Desktop DevicePresence.label */
+    fun presence(status: String): String = when (status) {
+        "live" -> "Ölçüm bekleniyor"
+        "offline" -> "Çevrimdışı"
+        "no-agent" -> "Ajan yanıt vermiyor"
+        "unreachable" -> "Ulaşılamıyor"
+        else -> "Durum bilinmiyor"
+    }
+
     fun driveLetter(d: Disk): String? {
         val m = d.mount
         return if (m.length >= 2 && m[1] == ':' && m[0].isLetter()) m[0].uppercase() else null

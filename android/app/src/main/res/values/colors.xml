@@ -21,4 +21,5 @@
     <color name="vram">#FF5B4282</color>
     <color name="disk">#FF2F7F8B</color>
     <color name="proc">#FF4A4C55</color>
+    <color name="accent">#FF0A84FF</color>
 </resources>

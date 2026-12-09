@@ -2,110 +2,76 @@ package com.bosphorify.tailmon
 
 import android.Manifest
 import android.app.Activity
-import android.appwidget.AppWidgetManager
-import android.content.ComponentName
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
-import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
-import android.provider.Settings
-import android.text.InputType
-import android.util.TypedValue
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.Button
-import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 
-/** Settings, the three one-time permissions, start/stop, and a live preview of the widget. */
+/**
+ * The desktop dropdown, full screen: header (Tailmon · 3/3 canlı · ⋯), the fleet notice and the
+ * device list, drawn by the same code as the widget. ⋯ holds the desktop's menu; "Cihazları
+ * düzenle…" turns the list into the desktop's edit list.
+ */
 class MainActivity : Activity() {
-    private lateinit var hosts: EditText
-    private lateinit var interval: EditText
-    private lateinit var checks: LinearLayout
-    private lateinit var toggle: Button
-    private lateinit var preview: FrameLayout
-
-    private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
+    private lateinit var title: LinearLayout
+    private lateinit var summary: TextView
+    private lateinit var notice: TextView
+    private lateinit var scroll: ScrollView
+    private lateinit var list: FrameLayout
+    private var editing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        darkBars()
+        Arrangement.load(this)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(28), dp(20), dp(28))
+            setBackgroundColor(getColor(R.color.window))
+            setPadding(dp(10), dp(10), dp(10), 0)
         }
-        fun text(s: String, size: Float = 14f, color: Int = 0xFFBBBBBB.toInt(), top: Int = 0) = TextView(this).apply {
-            text = s; setTextSize(TypedValue.COMPLEX_UNIT_SP, size); setTextColor(color)
-            setPadding(0, dp(top), 0, dp(4))
-        }.also { col.addView(it) }
-
-        text("Tailmon", 28f, 0xFFFFFFFF.toInt()).typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        text("Reads the mini's Tailmon summary of all machines over Tailscale. Nothing on this phone listens for connections.")
-
-        text("Source: the mini's address, then its name", top = 18)
-        hosts = EditText(this).apply {
-            setText(Prefs.sourceText(this@MainActivity))
-            typeface = Typeface.MONOSPACE
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            setTextColor(0xFFFFFFFF.toInt())
+        title = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, dp(4), 0)
         }
-        col.addView(hosts)
-
-        text("Update every N seconds while the home screen is showing", top = 12)
-        interval = EditText(this).apply {
-            setText(Prefs.intervalSec(this@MainActivity).toString())
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setTextColor(0xFFFFFFFF.toInt())
-        }
-        col.addView(interval)
-        col.addView(Button(this).apply {
-            text = "Save"
-            setOnClickListener {
-                Prefs.save(this@MainActivity, hosts.text.toString(), interval.text.toString().toIntOrNull() ?: Prefs.DEFAULT_INTERVAL)
-                interval.setText(Prefs.intervalSec(this@MainActivity).toString())
-                refreshNow()
-            }
+        col.addView(title, LinearLayout.LayoutParams(MATCH_PARENT, dp(36)))
+        summary = label("", 13f, R.color.secondary)
+        notice = label("", 12f, R.color.secondary).apply { setPadding(dp(4), dp(2), dp(4), dp(6)) }
+        col.addView(notice)
+        list = FrameLayout(this)
+        scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(list) }
+        col.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        setContentView(FrameLayout(this).apply {
+            fitsSystemWindows = true   // system bars inset this frame; the column keeps its own padding
+            setBackgroundColor(getColor(R.color.window))
+            addView(col)
         })
-
-        text("One-time setup", 16f, 0xFFFFFFFF.toInt(), top = 18)
-        checks = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(checks)
-
-        toggle = Button(this)
-        col.addView(toggle)
-        col.addView(Button(this).apply {
-            text = "Add widget to home screen"
-            setOnClickListener {
-                val mgr = AppWidgetManager.getInstance(this@MainActivity)
-                if (mgr.isRequestPinAppWidgetSupported) {
-                    mgr.requestPinAppWidget(ComponentName(this@MainActivity, TailmonWidget::class.java), null, null)
-                } else {
-                    Toast.makeText(this@MainActivity, "Long-press the home screen, open Widgets, find Tailmon.", Toast.LENGTH_LONG).show()
-                }
-            }
-        })
-
-        text("Widget preview", 16f, 0xFFFFFFFF.toInt(), top = 18)
-        text("Add the widget from the home screen's widget list, then stretch it over a whole page.")
-        preview = FrameLayout(this)
-        col.addView(preview, LinearLayout.LayoutParams(MATCH_PARENT, dp(620)))
-
-        setContentView(ScrollView(this).apply { setBackgroundColor(0xFF000000.toInt()); addView(col) })
+        scroll.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) draw()
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        Store.listener = { runOnUiThread { drawPreview() } }
-        if (Prefs.enabled(this) && !Store.serviceRunning) MonitorService.start(this)
-        drawChecks()
-        drawPreview()
+        CappedLog.line(this, "app open")
+        // Opening Tailmon starts it, as launching the desktop app does; "Tailmon'u durdur" stops it.
+        if (!Prefs.enabled(this)) Prefs.setEnabled(this, true)
+        if (!Store.serviceRunning && canRun()) MonitorService.start(this)
+        Store.listener = { runOnUiThread { draw() } }
+        draw()
     }
 
     override fun onPause() {
@@ -113,62 +79,138 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
-    private fun refreshNow() {
-        if (Store.serviceRunning) {
-            startForegroundService(Intent(this, MonitorService::class.java).setAction(MonitorService.ACTION_REFRESH))
-        }
-        drawPreview()
+    private fun canRun() = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun setupMissing(): Boolean =
+        !canRun() || !MonitorService.hasUsageAccess(this) ||
+            !getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
+    private fun draw() {
+        drawHeader()
+        if (editing) drawEditList() else drawList()
     }
 
-    private fun drawChecks() {
-        checks.removeAllViews()
-        val notif = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        val usage = MonitorService.hasUsageAccess(this)
-        val battery = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
-        row("Notifications", notif, "Android shows one silent notification while the widget is live.") {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+    private fun drawHeader() {
+        title.removeAllViews()
+        if (editing) {
+            title.addView(label("Cihazlar", 16f, R.color.text, bold = true))
+            title.addView(label("sırala ve gizle", 13f, R.color.secondary).apply { setPadding(dp(8), 0, 0, 0) },
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            title.addView(textButton("Bitti") { editing = false; draw() })
+            notice.visibility = View.GONE
+            return
         }
-        row("Usage access", usage, "Lets the app see whether the home screen is in front, so it fetches only then. Find Tailmon in the list and allow it.") {
-            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        title.addView(label("Tailmon", 16f, R.color.text, bold = true))
+        summary.text = Render.summary()
+        (summary.parent as? LinearLayout)?.removeView(summary)
+        title.addView(summary.apply { setPadding(dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        title.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_more)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setOnClickListener { showMenu(it) }
+        }, LinearLayout.LayoutParams(dp(36), dp(36)))
+
+        val text = when {
+            setupMissing() -> "Kurulum eksik · Ayarlar'ı aç"
+            else -> Render.notice(this)
         }
-        row("Battery: unrestricted", battery, "Stops Nothing OS from killing the service in the background.") {
-            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-        }
-        val on = Prefs.enabled(this)
-        toggle.text = if (on) "Stop live widget" else "Start live widget"
-        toggle.setOnClickListener {
-            if (on) {
-                Prefs.setEnabled(this, false)
-                startService(Intent(this, MonitorService::class.java).setAction(MonitorService.ACTION_STOP))
-            } else {
-                Prefs.setEnabled(this, true)
-                MonitorService.start(this)
+        notice.visibility = if (text == null) View.GONE else View.VISIBLE
+        notice.text = text
+        notice.setTextColor(getColor(if (setupMissing()) R.color.orange else R.color.secondary))
+        notice.setOnClickListener(if (setupMissing()) View.OnClickListener { openSettings() } else null)
+    }
+
+    private fun drawList() {
+        val roomDp = (scroll.height / resources.displayMetrics.density).toInt().takeIf { it > 0 }
+            ?: ((resources.displayMetrics.heightPixels / resources.displayMetrics.density).toInt() - 120)
+        list.removeAllViews()
+        list.addView(Render.buildList(this, roomDp).apply(this, list), FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
+
+    /** Desktop EditList: every device in the user's order, arrows to move it, an eye to hide it. */
+    private fun drawEditList() {
+        list.removeAllViews()
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val all = Arrangement.sorted(Store.states)
+        all.forEachIndexed { i, s ->
+            val hidden = Arrangement.isHidden(s)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.card)
+                setPadding(dp(6), 0, dp(6), 0)
             }
-            toggle.postDelayed({ drawChecks(); drawPreview() }, 300)
+            fun icon(res: Int, enabled: Boolean, action: () -> Unit) = ImageView(this).apply {
+                setImageResource(res)
+                alpha = if (enabled) 1f else 0.3f
+                isEnabled = enabled
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                setOnClickListener { action(); draw() }
+            }
+            row.addView(icon(R.drawable.ic_up, i > 0) { Arrangement.move(this, s.machine.addr, -1); Render.push(this) }, LinearLayout.LayoutParams(dp(40), dp(40)))
+            row.addView(icon(R.drawable.ic_down, i < all.size - 1) { Arrangement.move(this, s.machine.addr, 1); Render.push(this) }, LinearLayout.LayoutParams(dp(40), dp(40)))
+            row.addView(label(s.machine.name, 15f, if (hidden) R.color.secondary else R.color.text, bold = true).apply {
+                setPadding(dp(4), 0, 0, 0); maxLines = 1
+            })
+            row.addView(label(Fmt.osName(s.os) + if (hidden) "  · gizli" else "", 13f, R.color.secondary).apply {
+                setPadding(dp(7), 0, 0, 0); maxLines = 1
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            row.addView(icon(if (hidden) R.drawable.ic_eye_off else R.drawable.ic_eye, true) {
+                Arrangement.toggleHidden(this, s.machine.addr); Render.push(this)
+            }, LinearLayout.LayoutParams(dp(40), dp(40)))
+            col.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, dp(52)).apply { bottomMargin = dp(8) })
         }
+        list.addView(col)
     }
 
-    private fun row(title: String, ok: Boolean, why: String, fix: () -> Unit) {
-        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        t.addView(TextView(this).apply {
-            text = (if (ok) "✓  " else "✗  ") + title
-            setTextColor(if (ok) 0xFFFFFFFF.toInt() else 0xFFD71921.toInt()); textSize = 15f
-        })
-        if (!ok) t.addView(TextView(this).apply { text = why; setTextColor(0xFF8A8A8A.toInt()); textSize = 12f })
-        r.addView(t, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        if (!ok) r.addView(Button(this).apply { text = "Allow"; setOnClickListener { fix() } })
-        r.setPadding(0, dp(6), 0, dp(6))
-        checks.addView(r)
+    /** The desktop ⋯ menu. */
+    private fun showMenu(anchor: View) {
+        val menu = PopupMenu(ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault), anchor)
+        menu.menu.add(0, 1, 1, "Açılışta başlat").apply { isCheckable = true; isChecked = Prefs.bootStart(this@MainActivity) }
+        menu.menu.add(0, 2, 2, "Logu göster")
+        menu.menu.add(0, 3, 3, "Cihazları düzenle…")
+        menu.menu.add(0, 4, 4, "Ayarlar…")
+        menu.menu.add(0, 5, 5, "Tailmon'u durdur")
+        menu.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> Prefs.setBootStart(this, !Prefs.bootStart(this))
+                2 -> showLog()
+                3 -> { editing = true; draw() }
+                4 -> openSettings()
+                5 -> {
+                    Prefs.setEnabled(this, false)
+                    startService(Intent(this, MonitorService::class.java).setAction(MonitorService.ACTION_STOP))
+                    finish()
+                }
+            }
+            true
+        }
+        menu.show()
     }
 
-    private fun drawPreview() {
-        preview.removeAllViews()
-        val v: View = Render.build(this, 620).apply(this, preview)
-        preview.addView(v, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    private fun showLog() {
+        val text = TextView(this).apply {
+            text = CappedLog.tail(this@MainActivity)
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+            setTextColor(getColor(R.color.text))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setTextIsSelectable(true)
+        }
+        val sv = ScrollView(this).apply { addView(text) }
+        sv.post { sv.fullScroll(View.FOCUS_DOWN) }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Tailmon logu")
+            .setView(sv)
+            .setPositiveButton("Kapat", null)
+            .show()
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        drawChecks()
+    /** Back leaves the edit list first, as "Bitti" does. */
+    @Deprecated("Back handling for API 31-35")
+    override fun onBackPressed() {
+        if (editing) { editing = false; draw() } else @Suppress("DEPRECATION") super.onBackPressed()
     }
+
+    private fun openSettings() = startActivity(Intent(this, SettingsActivity::class.java))
 }
