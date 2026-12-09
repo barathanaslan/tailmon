@@ -33,6 +33,10 @@ object Prefs {
         sp(c).edit().putString("source", source.trim()).putInt("interval", interval.coerceIn(2, 600)).apply()
 
     fun setEnabled(c: Context, on: Boolean) = sp(c).edit().putBoolean("enabled", on).apply()
+
+    /** "Açılışta başlat" (desktop "Girişte başlat"). */
+    fun bootStart(c: Context): Boolean = sp(c).getBoolean("bootStart", true)
+    fun setBootStart(c: Context, on: Boolean) = sp(c).edit().putBoolean("bootStart", on).apply()
 }
 
 data class Gpu(
@@ -145,6 +149,8 @@ data class Rates(val netRx: Double, val netTx: Double, val diskRead: Double?, va
 /** What the phone currently knows about one machine. */
 class MachineState(val machine: Machine) {
     var os: String? = null
+    var status = "pending"    // live, offline, no-agent, unreachable, pending (the fleet report's)
+    var local = false         // the machine that serves the report
     var stats: Stats? = null
     var online = false
     var tried = false

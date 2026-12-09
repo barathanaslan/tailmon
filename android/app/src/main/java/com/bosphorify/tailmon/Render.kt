@@ -6,39 +6,37 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.net.Uri
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.TypefaceSpan
 import android.view.View
 import android.widget.RemoteViews
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /**
- * Draws the widget the way the desktop dropdown looks: a title row, one card per live machine
- * (bars with their numbers inside, rates line, processes), one line per offline machine.
- * Processes fill whatever height the widget has left; with no room a card shows the
- * collapsed "› Süreçler · python.exe 149%" line, as on the desktop.
+ * Draws the desktop dropdown: header, notice, then a card per live device (bars with their numbers
+ * inside, rates line, processes) and a line per offline one. Cards open from the top down while
+ * they fit; the rest are one line (desktop CardLayout.plan). A header tap opens or closes a card,
+ * "Süreçler" opens or closes the process list, both remembered (Arrangement).
  */
 object Render {
-    private val clock = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
-    private val hm = SimpleDateFormat("HH:mm", Locale.ROOT)
-    private const val MAX_PROCS = 6
+    const val ACTION_CARD = "com.bosphorify.tailmon.CARD"
+    const val ACTION_PROCS = "com.bosphorify.tailmon.PROCS"
+    const val MAX_PROCS = 6                   // desktop HostCard.maxProcs
     private val lastHeight = HashMap<Int, Int>()
 
     // Heights in dp, matching the layouts.
-    private const val ROOT = 12 + 30          // root padding + title row
+    const val CHROME = 10 + 24 + 6 + 2        // root padding + title row + gap
+    const val NOTICE = 22                     // notice line + gap
     private const val CARD = 24 + 22 + 8      // padding + header + gap below
     private const val ROW = 30                // row_bar: 24 + 6
     private const val GPU_PAIR = 53           // row_gpu: 47 + 6
     private const val RATES = 26
     private const val PROCS_HEAD = 28
     private const val PROC = 22
-    private const val OFF = 54
-    private const val LINE = 54              // card_line and card_off: 46 + 8
-    private const val SLACK = 6
+    private const val LINE = 54               // card_line and card_off: 46 + 8
 
     /** Re-draws every placed widget from the current Store, each for its own height. */
     fun push(ctx: Context) {
@@ -53,70 +51,119 @@ object Render {
     fun heightOf(mgr: AppWidgetManager, id: Int): Int =
         mgr.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 0 } ?: 600
 
+    /** The widget: the desktop dropdown's header, the notice line, the device list. */
     fun build(ctx: Context, heightDp: Int): RemoteViews {
-        val states = Store.states
         val root = RemoteViews(ctx.packageName, R.layout.widget_root)
-        root.removeAllViews(R.id.machines)
-
-        // Fit the height the way the desktop does: when full cards do not fit, the last ones become
-        // one line; whatever room is left goes to process rows, one per card per round.
-        val live = states.filter { it.online && it.stats != null }
-        val full = live.toMutableSet()
-        fun used() = ROOT + SLACK + states.sumOf { s -> if (s in full) baseHeight(s, s.stats!!) else LINE }
-        for (s in live.reversed()) {
-            if (used() <= heightDp) break
-            full.remove(s)
+        root.setTextViewText(R.id.summary, summary())
+        val notice = notice(ctx)
+        if (notice == null) {
+            root.setViewVisibility(R.id.notice, View.GONE)
+        } else {
+            root.setViewVisibility(R.id.notice, View.VISIBLE)
+            root.setTextViewText(R.id.notice, notice)
         }
-        var room = heightDp - used()
-        val procs = live.associateWith { 0 }.toMutableMap()
-        for (round in 1..MAX_PROCS) {
-            for (s in live) {
-                if (s in full && s.stats!!.procs.size >= round && room >= PROC) {
-                    procs[s] = round; room -= PROC
-                }
-            }
-        }
-
-        for (s in states) {
-            val st = s.stats
-            root.addView(R.id.machines, when {
-                s.online && st != null && s in full -> card(ctx, s, st, procs[s] ?: 0)
-                s.online && st != null -> line(ctx, s, st)
-                else -> offline(ctx, s)
-            })
-        }
-
-        val orange = ctx.getColor(R.color.orange)
-        val secondary = ctx.getColor(R.color.secondary)
-        val (summary, warn) = when {
-            !Store.serviceRunning -> "duraklatıldı · uygulamayı aç" to true
-            Store.fleetError != null -> "mini yanıt vermiyor · Tailscale açık mı?" to true
-            states.isEmpty() -> "bekleniyor" to false
-            else -> "${live.size}/${states.size} canlı" to false
-        }
-        root.setTextViewText(R.id.summary, summary)
-        root.setTextColor(R.id.summary, if (warn) orange else secondary)
-        root.setTextViewText(R.id.time, if (Store.lastFetchAt > 0) clock.format(Date(Store.lastFetchAt)) else "")
-        root.setOnClickPendingIntent(R.id.root, refreshIntent(ctx))
+        val room = heightDp - CHROME - (if (notice != null) NOTICE else 0)
+        fillList(ctx, root, R.id.machines, room)
+        root.setOnClickPendingIntent(R.id.title_row, PendingIntent.getActivity(
+            ctx, 3, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE,
+        ))
         return root
     }
 
-    private fun baseHeight(s: MachineState, st: Stats): Int {
+    /** The device list alone, for the app's screen. */
+    fun buildList(ctx: Context, roomDp: Int): RemoteViews {
+        val v = RemoteViews(ctx.packageName, R.layout.widget_list)
+        fillList(ctx, v, R.id.machines, roomDp)
+        return v
+    }
+
+    /** "3/3 canlı", plus "· 1 gizli" so a hidden device is not forgotten (desktop header). */
+    fun summary(): String {
+        val all = Store.states
+        if (all.isEmpty()) return ""
+        val shown = Arrangement.shown(all)
+        var t = "${shown.count { it.status == "live" }}/${shown.size} canlı"
+        val hidden = all.size - shown.size
+        if (hidden > 0) t += " · $hidden gizli"
+        return t
+    }
+
+    /** The one fleet-wide notice under the header (desktop fleetNotice), or null. */
+    fun notice(ctx: Context): String? {
+        val now = System.currentTimeMillis()
+        return when {
+            !Store.serviceRunning -> "Durduruldu · açmak için Tailmon'a dokun"
+            Store.fleetError != null -> "Mini'ye ulaşılamıyor · Tailscale açık mı?"
+            Store.lastFetchAt == 0L -> "Bekleniyor…"
+            now - Store.lastFetchAt > 30_000 -> "Son ölçüm " + Fmt.age((now - Store.lastFetchAt) / 1000)
+            else -> null
+        }
+    }
+
+    /** Which live devices get a full card for this room (desktop CardLayout.plan). */
+    fun plan(ctx: Context, roomDp: Int): Set<String> {
+        val shown = ordered(Store.states)
+        val items = shown.map { s -> Triple(s.machine.addr, fullHeight(s), Arrangement.pinned(s.machine.addr)) }
+        val open = items.filter { it.second != null && it.third == true }.map { it.first }.toMutableSet()
+        fun height(o: Set<String>) = items.sumOf { if (it.first in o) it.second!! else LINE }
+        for (it in items) {
+            if (it.second == null || it.third != null) continue
+            val tried = open + it.first
+            if (height(tried) > roomDp) break
+            open.add(it.first)
+        }
+        return open
+    }
+
+    /** Cards first, then the offline lines, each in the user's order; hidden devices left out. */
+    private fun ordered(all: List<MachineState>): List<MachineState> {
+        val shown = Arrangement.shown(all)
+        return shown.filter { isCard(it) } + shown.filter { !isCard(it) }
+    }
+
+    private fun isCard(s: MachineState) = s.status == "live" && s.stats != null
+
+    private fun fullHeight(s: MachineState): Int? {
+        val st = s.stats ?: return null
+        if (!isCard(s)) return null
         var h = CARD + ROW * 2 + ROW * st.disks.size
         for (g in st.gpus) h += if (memBar(g, st) != null) GPU_PAIR else ROW
         if (s.rates != null) h += RATES
-        if (st.procs.isNotEmpty()) h += PROCS_HEAD
+        val procs = minOf(st.procs.size, MAX_PROCS)
+        if (procs > 0) {
+            h += PROCS_HEAD
+            if (Arrangement.isExpanded(s)) h += procs * PROC
+        }
         return h
     }
 
-    private fun refreshIntent(ctx: Context): PendingIntent = PendingIntent.getForegroundService(
-        ctx, 1,
-        Intent(ctx, MonitorService::class.java).setAction(MonitorService.ACTION_REFRESH),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-    )
+    private fun fillList(ctx: Context, v: RemoteViews, container: Int, roomDp: Int) {
+        v.removeAllViews(container)
+        val open = plan(ctx, roomDp)
+        for (s in ordered(Store.states)) {
+            val st = s.stats
+            v.addView(container, when {
+                isCard(s) && st != null && s.machine.addr in open -> card(ctx, s, st, roomDp)
+                isCard(s) && st != null -> line(ctx, s, st, roomDp)
+                else -> offline(ctx, s)
+            })
+        }
+    }
 
-    private fun card(ctx: Context, s: MachineState, st: Stats, procCount: Int): RemoteViews {
+    private fun toggle(ctx: Context, action: String, key: String, roomDp: Int): PendingIntent =
+        PendingIntent.getBroadcast(
+            ctx, 0,
+            Intent(ctx, TailmonWidget::class.java).setAction(action)
+                .setData(Uri.parse("tailmon://${action.substringAfterLast('.')}/$key?room=$roomDp")),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private fun card(ctx: Context, s: MachineState, st: Stats, roomDp: Int): RemoteViews {
         val v = RemoteViews(ctx.packageName, R.layout.card)
+        val key = s.machine.addr
+        v.setOnClickPendingIntent(R.id.head, toggle(ctx, ACTION_CARD, key, roomDp))
+        v.setOnClickPendingIntent(R.id.procs_head, toggle(ctx, ACTION_PROCS, key, roomDp))
         v.setTextViewText(R.id.host, s.machine.name)
         v.setTextViewText(R.id.os, Fmt.osName(st.os))
         v.setTextViewText(R.id.uptime, st.uptimeSec?.let { Fmt.uptime(it) } ?: "")
@@ -172,7 +219,7 @@ object Render {
         v.removeAllViews(R.id.procs)
         if (st.procs.isEmpty()) {
             v.setViewVisibility(R.id.procs_head, View.GONE)
-        } else if (procCount == 0) {
+        } else if (!Arrangement.isExpanded(s)) {
             v.setImageViewResource(R.id.chevron, R.drawable.chevron_right)
             val top = st.procs.first()
             val t = SpannableStringBuilder("Süreçler")
@@ -183,7 +230,7 @@ object Render {
         } else {
             v.setImageViewResource(R.id.chevron, R.drawable.chevron_down)
             v.setTextViewText(R.id.procs_title, "Süreçler")
-            for (p in st.procs.take(procCount)) {
+            for (p in st.procs.take(MAX_PROCS)) {
                 val r = RemoteViews(ctx.packageName, R.layout.row_proc)
                 fill(ctx, r, R.id.bar, R.id.left, R.id.right, minOf(p.cpuPct, 100.0) / 100, R.color.proc,
                     Fmt.procName(p), "${Fmt.pct(p.cpuPct)} · ${Fmt.procMem(p.memMb)}")
@@ -248,8 +295,9 @@ object Render {
     }
 
     /** "CPU 12%  RAM 99%  GPU 68%" with dim labels (desktop LineCard: whole percents). */
-    private fun line(ctx: Context, s: MachineState, st: Stats): RemoteViews {
+    private fun line(ctx: Context, s: MachineState, st: Stats, roomDp: Int): RemoteViews {
         val v = RemoteViews(ctx.packageName, R.layout.card_line)
+        v.setOnClickPendingIntent(R.id.line, toggle(ctx, ACTION_CARD, s.machine.addr, roomDp))
         v.setTextViewText(R.id.host, s.machine.name)
         val dim = ctx.getColor(R.color.secondary)
         val b = SpannableStringBuilder()
@@ -271,11 +319,7 @@ object Render {
         val v = RemoteViews(ctx.packageName, R.layout.card_off)
         v.setTextViewText(R.id.host, s.machine.name)
         v.setTextViewText(R.id.os, Fmt.osName(s.os ?: s.stats?.os))
-        v.setTextViewText(R.id.seen, when {
-            !s.tried -> "…"
-            s.okAt > 0 -> hm.format(Date(s.okAt))
-            else -> ""
-        })
+        v.setTextViewText(R.id.seen, Fmt.presence(s.status))
         return v
     }
 }

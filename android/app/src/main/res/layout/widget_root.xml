@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The dropdown: title row, then the cards top to bottom. -->
+<!-- The dropdown: header (Tailmon · summary · ⋯), the fleet notice, the device list. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
@@ -12,6 +12,7 @@
     android:paddingBottom="2dp">
 
     <LinearLayout
+        android:id="@+id/title_row"
         android:layout_width="match_parent"
         android:layout_height="24dp"
         android:layout_marginBottom="6dp"
@@ -37,15 +38,25 @@
             android:ellipsize="end"
             android:textSize="13sp"
             android:textColor="@color/secondary" />
-        <TextView
-            android:id="@+id/time"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:maxLines="1"
-            android:fontFeatureSettings="tnum"
-            android:textSize="12sp"
-            android:textColor="@color/tertiary" />
+        <ImageView
+            android:id="@+id/more"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:padding="2dp"
+            android:src="@drawable/ic_more" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/notice"
+        android:layout_width="match_parent"
+        android:layout_height="16dp"
+        android:layout_marginBottom="6dp"
+        android:paddingStart="4dp"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textSize="12sp"
+        android:textColor="@color/secondary"
+        android:visibility="gone" />
 
     <LinearLayout
         android:id="@+id/machines"

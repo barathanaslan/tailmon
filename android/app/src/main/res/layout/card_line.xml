@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- A live machine in one line, used when the full cards do not fit (desktop LineCard). 46dp + 8dp gap. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/line"
     android:layout_width="match_parent"
     android:layout_height="46dp"
     android:layout_marginBottom="8dp"

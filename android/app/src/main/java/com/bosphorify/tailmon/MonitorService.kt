@@ -99,6 +99,8 @@ class MonitorService : Service() {
         registerReceiver(screen, filter, RECEIVER_NOT_EXPORTED)
         findLaunchers()
         Store.serviceRunning = true
+        Arrangement.load(this)
+        CappedLog.line(this, "service start ${BuildConfig.VERSION_NAME}")
         handler.post {
             screenOn = getSystemService(PowerManager::class.java).isInteractive
             eventsFrom = System.currentTimeMillis() - 10 * 60_000
@@ -122,6 +124,7 @@ class MonitorService : Service() {
     }
 
     override fun onDestroy() {
+        CappedLog.line(this, "service stop")
         unregisterReceiver(screen)
         handler.removeCallbacksAndMessages(null)
         thread.quitSafely()
@@ -170,11 +173,17 @@ class MonitorService : Service() {
             Store.sync(hosts.map { Machine(it.host, it.ip) })
             for ((s, h) in Store.states.zip(hosts)) {
                 s.os = h.os ?: h.stats?.os ?: s.os
+                s.local = h.source == "local"
+                if (s.status != h.status && s.tried) CappedLog.line(this, "${h.host}: ${s.status} -> ${h.status}")
+                s.status = h.status
                 if (h.status == "live" && h.stats != null) s.succeed(h.stats, at) else s.offline(at)
             }
+            if (Store.fleetError != null) CappedLog.line(this, "fleet ok again")
             Store.fleetError = null
         }, { e ->
-            Store.fleetError = e.message ?: e.javaClass.simpleName
+            val msg = e.message ?: e.javaClass.simpleName
+            if (Store.fleetError != msg) CappedLog.line(this, "fleet fetch failed: $msg")
+            Store.fleetError = msg
             Store.states.forEach { it.fail(e, at) }
         })
         Store.lastFetchAt = System.currentTimeMillis()
