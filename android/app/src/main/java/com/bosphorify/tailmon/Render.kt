@@ -51,7 +51,6 @@ object Render {
         mgr.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 0 } ?: 600
 
     fun build(ctx: Context, heightDp: Int): RemoteViews {
-        if (Store.states.isEmpty()) Store.sync(Prefs.machines(ctx))
         val states = Store.states
         val root = RemoteViews(ctx.packageName, R.layout.widget_root)
         root.removeAllViews(R.id.machines)
@@ -88,7 +87,8 @@ object Render {
         val secondary = ctx.getColor(R.color.secondary)
         val (summary, warn) = when {
             !Store.serviceRunning -> "duraklatıldı · uygulamayı aç" to true
-            states.isNotEmpty() && states.all { it.tried && !it.online } -> "hiçbiri yanıt vermiyor · Tailscale açık mı?" to true
+            Store.fleetError != null -> "mini yanıt vermiyor · Tailscale açık mı?" to true
+            states.isEmpty() -> "bekleniyor" to false
             else -> "${live.size}/${states.size} canlı" to false
         }
         root.setTextViewText(R.id.summary, summary)
@@ -267,7 +267,7 @@ object Render {
     private fun offline(ctx: Context, s: MachineState): RemoteViews {
         val v = RemoteViews(ctx.packageName, R.layout.card_off)
         v.setTextViewText(R.id.host, s.machine.name)
-        v.setTextViewText(R.id.os, Fmt.osName(s.stats?.os ?: Prefs.lastOs(ctx, s.machine)))
+        v.setTextViewText(R.id.os, Fmt.osName(s.os ?: s.stats?.os))
         v.setTextViewText(R.id.seen, when {
             !s.tried -> "…"
             s.okAt > 0 -> hm.format(Date(s.okAt))
