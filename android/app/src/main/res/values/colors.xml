@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#FF000000</color>
+    <color name="card">#FF111111</color>
+    <color name="track">#FF2A2A2A</color>
+    <color name="fg">#FFFFFFFF</color>
+    <color name="dim">#FF8A8A8A</color>
+    <color name="warn">#FFD71921</color>
+</resources>
