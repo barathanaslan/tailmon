@@ -542,3 +542,8 @@ Tailscale; nothing changes on the machines. Fetches only while the home screen i
 emulator on the mini (AVD `tailmon-test`): 0 fetches in Settings, a browser or with the screen
 off; fetches resume on home; tap refreshes; full-page size fits mini + box + offline MacBook.
 Not yet seen on the real phone (Nothing Phone 3a, Nothing launcher). See `android/README.md`.
+
+0.2.0 (same day): the widget draws like the desktop dropdown: palette, bars with their numbers inside,
+RAM + swap segment, joined GPU pair, a bar per disk, rates line, process list, Turkish strings
+(`Fmt.kt` ports `Format.swift`). It fits its height like the desktop: the last full cards become
+one-line cards, then leftover room fills process rows.

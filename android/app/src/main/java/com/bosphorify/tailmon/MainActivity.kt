@@ -165,7 +165,7 @@ class MainActivity : Activity() {
 
     private fun drawPreview() {
         preview.removeAllViews()
-        val v: View = Render.build(this).apply(this, preview)
+        val v: View = Render.build(this, 620).apply(this, preview)
         preview.addView(v, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 

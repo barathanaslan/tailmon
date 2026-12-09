@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A live machine in one line, used when the full cards do not fit (desktop LineCard). 46dp + 8dp gap. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="46dp"
+    android:layout_marginBottom="8dp"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:background="@drawable/card"
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp">
+    <ImageView
+        android:layout_width="8dp"
+        android:layout_height="8dp"
+        android:layout_marginEnd="8dp"
+        android:src="@drawable/dot_live" />
+    <TextView
+        android:id="@+id/host"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:maxLines="1"
+        android:ellipsize="middle"
+        android:fontFamily="sans-serif-medium"
+        android:textStyle="bold"
+        android:textSize="15sp"
+        android:textColor="@color/text" />
+    <TextView
+        android:id="@+id/metrics"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:maxLines="1"
+        android:fontFeatureSettings="tnum"
+        android:textSize="13sp"
+        android:textColor="@color/text" />
+</LinearLayout>

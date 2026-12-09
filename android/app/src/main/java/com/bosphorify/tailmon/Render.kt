@@ -9,48 +9,101 @@ import android.content.res.ColorStateList
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.text.style.TypefaceSpan
 import android.view.View
 import android.widget.RemoteViews
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 
+/**
+ * Draws the widget the way the desktop dropdown looks: a title row, one card per live machine
+ * (bars with their numbers inside, rates line, processes), one line per offline machine.
+ * Processes fill whatever height the widget has left; with no room a card shows the
+ * collapsed "› Süreçler · python.exe 149%" line, as on the desktop.
+ */
 object Render {
     private val clock = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
     private val hm = SimpleDateFormat("HH:mm", Locale.ROOT)
+    private const val MAX_PROCS = 6
 
-    /** Re-draws every placed widget from the current Store. */
+    // Heights in dp, matching the layouts.
+    private const val ROOT = 12 + 30          // root padding + title row
+    private const val CARD = 24 + 22 + 8      // padding + header + gap below
+    private const val ROW = 30                // row_bar: 24 + 6
+    private const val GPU_PAIR = 53           // row_gpu: 47 + 6
+    private const val RATES = 26
+    private const val PROCS_HEAD = 28
+    private const val PROC = 22
+    private const val OFF = 54
+    private const val LINE = 54              // card_line and card_off: 46 + 8
+    private const val SLACK = 6
+
+    /** Re-draws every placed widget from the current Store, each for its own height. */
     fun push(ctx: Context) {
         val mgr = AppWidgetManager.getInstance(ctx)
-        val ids = mgr.getAppWidgetIds(ComponentName(ctx, TailmonWidget::class.java))
-        if (ids.isNotEmpty()) mgr.updateAppWidget(ids, build(ctx))
+        for (id in mgr.getAppWidgetIds(ComponentName(ctx, TailmonWidget::class.java))) {
+            mgr.updateAppWidget(id, build(ctx, heightOf(mgr, id)))
+        }
     }
 
-    fun build(ctx: Context): RemoteViews {
+    fun heightOf(mgr: AppWidgetManager, id: Int): Int =
+        mgr.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 0 } ?: 600
+
+    fun build(ctx: Context, heightDp: Int): RemoteViews {
         if (Store.states.isEmpty()) Store.sync(Prefs.machines(ctx))
+        val states = Store.states
         val root = RemoteViews(ctx.packageName, R.layout.widget_root)
         root.removeAllViews(R.id.machines)
-        val now = System.currentTimeMillis()
-        val states = Store.states
-        for (s in states) {
-            val st = s.stats
-            root.addView(R.id.machines, if (s.online && st != null) machine(ctx, s, st) else offline(ctx, s, now))
+
+        // Fit the height the way the desktop does: when full cards do not fit, the last ones become
+        // one line; whatever room is left goes to process rows, one per card per round.
+        val live = states.filter { it.online && it.stats != null }
+        val full = live.toMutableSet()
+        fun used() = ROOT + SLACK + states.sumOf { s -> if (s in full) baseHeight(s, s.stats!!) else LINE }
+        for (s in live.reversed()) {
+            if (used() <= heightDp) break
+            full.remove(s)
+        }
+        var room = heightDp - used()
+        val procs = live.associateWith { 0 }.toMutableMap()
+        for (round in 1..MAX_PROCS) {
+            for (s in live) {
+                if (s in full && s.stats!!.procs.size >= round && room >= PROC) {
+                    procs[s] = round; room -= PROC
+                }
+            }
         }
 
-        val warn = ctx.getColor(R.color.warn)
-        val dim = ctx.getColor(R.color.dim)
-        val (footer, bad) = when {
-            !Store.serviceRunning -> "paused · open Tailmon to start" to true
-            states.isNotEmpty() && states.all { it.tried && !it.online } ->
-                "no machine answers · is Tailscale on?" to true
-            Store.lastFetchAt == 0L -> "waiting for the first update" to false
-            else -> "${clock.format(Date(Store.lastFetchAt))} · tap to refresh" to false
+        for (s in states) {
+            val st = s.stats
+            root.addView(R.id.machines, when {
+                s.online && st != null && s in full -> card(ctx, s, st, procs[s] ?: 0)
+                s.online && st != null -> line(ctx, s, st)
+                else -> offline(ctx, s)
+            })
         }
-        root.setTextViewText(R.id.footer, footer)
-        root.setTextColor(R.id.footer, if (bad) warn else dim)
+
+        val orange = ctx.getColor(R.color.orange)
+        val secondary = ctx.getColor(R.color.secondary)
+        val (summary, warn) = when {
+            !Store.serviceRunning -> "duraklatıldı · uygulamayı aç" to true
+            states.isNotEmpty() && states.all { it.tried && !it.online } -> "hiçbiri yanıt vermiyor · Tailscale açık mı?" to true
+            else -> "${live.size}/${states.size} canlı" to false
+        }
+        root.setTextViewText(R.id.summary, summary)
+        root.setTextColor(R.id.summary, if (warn) orange else secondary)
+        root.setTextViewText(R.id.time, if (Store.lastFetchAt > 0) clock.format(Date(Store.lastFetchAt)) else "")
         root.setOnClickPendingIntent(R.id.root, refreshIntent(ctx))
         return root
+    }
+
+    private fun baseHeight(s: MachineState, st: Stats): Int {
+        var h = CARD + ROW * 2 + ROW * st.disks.size
+        for (g in st.gpus) h += if (memBar(g, st) != null) GPU_PAIR else ROW
+        if (s.rates != null) h += RATES
+        if (st.procs.isNotEmpty()) h += PROCS_HEAD
+        return h
     }
 
     private fun refreshIntent(ctx: Context): PendingIntent = PendingIntent.getForegroundService(
@@ -59,94 +112,167 @@ object Render {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun machine(ctx: Context, s: MachineState, st: Stats): RemoteViews {
-        val v = RemoteViews(ctx.packageName, R.layout.widget_machine)
-        val fg = ctx.getColor(R.color.fg)
-        val warn = ctx.getColor(R.color.warn)
-        v.setTextViewText(R.id.name, s.machine.name)
-        v.setTextViewText(R.id.status, st.uptimeSec?.let { "up ${duration(it)}" } ?: "")
+    private fun card(ctx: Context, s: MachineState, st: Stats, procCount: Int): RemoteViews {
+        val v = RemoteViews(ctx.packageName, R.layout.card)
+        v.setTextViewText(R.id.host, s.machine.name)
+        v.setTextViewText(R.id.os, Fmt.osName(st.os))
+        v.setTextViewText(R.id.uptime, st.uptimeSec?.let { Fmt.uptime(it) } ?: "")
 
-        fun bar(row: Int, barId: Int, valId: Int, frac: Double?, text: String, hot: Boolean) {
-            v.setViewVisibility(row, View.VISIBLE)
-            v.setProgressBar(barId, 1000, ((frac ?: 0.0).coerceIn(0.0, 1.0) * 1000).roundToInt(), false)
-            v.setColorStateList(barId, "setProgressTintList", ColorStateList.valueOf(if (hot) warn else fg))
-            v.setTextViewText(valId, text)
-            v.setTextColor(valId, if (hot) warn else fg)
+        v.removeAllViews(R.id.rows)
+        v.addView(R.id.rows, row(ctx, "CPU", st.cpuPct / 100, R.color.cpu, Fmt.pct(st.cpuPct), null))
+
+        val total = maxOf(st.memTotalMb, 1.0)
+        val ramColor = when (st.pressure) {
+            "critical" -> R.color.ram_critical
+            "warn" -> R.color.ram_warn
+            else -> R.color.ram
         }
+        val swap = st.swapMb ?: 0.0
+        v.addView(R.id.rows, row(
+            ctx, "RAM", st.memUsedMb / total, ramColor, Fmt.memPair(st.memUsedMb, st.memTotalMb),
+            if (swap >= 100) "swap " + Fmt.mem(swap) else null,
+            second = if (swap > 0) (st.memUsedMb + swap) / total else null,
+        ))
 
-        val cpu = st.cpuPct
-        bar(R.id.cpu_row, R.id.cpu_bar, R.id.cpu_val, cpu?.div(100),
-            "${pct(cpu)}${st.cores?.let { "  ${it}c" } ?: ""}", (cpu ?: 0.0) >= 90)
-
-        val memFrac = if (st.memTotalMb != null && st.memUsedMb != null && st.memTotalMb > 0) st.memUsedMb / st.memTotalMb else null
-        bar(R.id.ram_row, R.id.ram_bar, R.id.ram_val, memFrac,
-            "${gb(st.memUsedMb)}/${gb(st.memTotalMb)}G",
-            (memFrac ?: 0.0) >= 0.92 || st.pressure == "critical")
-
-        val g = st.gpus.firstOrNull()
-        if (g == null) {
-            v.setViewVisibility(R.id.gpu_row, View.GONE)
-        } else {
-            val parts = listOfNotNull(pct(g.util), g.tempC?.let { "${it.roundToInt()}°" }, g.powerW?.let { "${it.roundToInt()}W" })
-            bar(R.id.gpu_row, R.id.gpu_bar, R.id.gpu_val, g.util?.div(100), parts.joinToString(" "), (g.tempC ?: 0.0) >= 85)
-        }
-        if (g?.vramTotalMb != null && g.vramUsedMb != null && !g.unified && g.vramTotalMb > 0) {
-            val f = g.vramUsedMb / g.vramTotalMb
-            bar(R.id.vram_row, R.id.vram_bar, R.id.vram_val, f, "${gb(g.vramUsedMb)}/${gb(g.vramTotalMb)}G", f >= 0.97)
-        } else {
-            v.setViewVisibility(R.id.vram_row, View.GONE)
-        }
-
-        // Disks: "C: 570G free · E: 848G free"; low ones in red.
-        val disks = SpannableStringBuilder()
-        for (d in st.disks.filter { !it.stale && it.totalGb > 0 }) {
-            if (disks.isNotEmpty()) disks.append("  ·  ")
-            val start = disks.length
-            disks.append("${mount(d.mount)} ${num(d.freeGb)}G free")
-            if (d.freeGb / d.totalGb < 0.10) {
-                disks.setSpan(ForegroundColorSpan(warn), start, disks.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        for (g in st.gpus) {
+            val detail = listOfNotNull(
+                g.tempC?.let { String.format(Locale.ROOT, "%.0f°C", it) },
+                g.powerW?.let { String.format(Locale.ROOT, "%.0f W", it) },
+            ).joinToString(" · ").ifEmpty { null }
+            val util = g.util
+            val mem = memBar(g, st)
+            if (mem == null) {
+                v.addView(R.id.rows, row(ctx, "GPU", (util ?: 0.0) / 100, R.color.gpu, util?.let(Fmt::pct) ?: "–", detail))
+            } else {
+                val r = RemoteViews(ctx.packageName, R.layout.row_gpu)
+                r.setTextViewText(R.id.label, "GPU")
+                fill(ctx, r, R.id.gbar, R.id.gleft, R.id.gright, (util ?: 0.0) / 100, R.color.gpu, util?.let(Fmt::pct) ?: "–", detail)
+                fill(ctx, r, R.id.mbar, R.id.mleft, R.id.mright, mem.first, R.color.vram, mem.second, mem.third)
+                v.addView(R.id.rows, r)
             }
         }
-        v.setTextViewText(R.id.disks, disks)
 
-        val extra = buildList {
-            if (st.topName != null) add("top ${st.topName.take(18)} ${pct(st.topCpu)}")
-            if (s.rxRate != null && s.txRate != null) add("↓${rate(s.rxRate!!)} ↑${rate(s.txRate!!)}")
-        }.joinToString("  ·  ")
-        v.setTextViewText(R.id.extra, extra)
+        for (d in st.disks.sortedBy { it.mount }) {
+            v.addView(R.id.rows, row(
+                ctx, Fmt.diskTag(d), if (d.totalGb > 0) d.usedGb / d.totalGb else 0.0, R.color.disk,
+                Fmt.diskPair(d.usedGb, d.totalGb), Fmt.diskName(d),
+            ))
+        }
+
+        val rates = s.rates
+        if (rates == null) {
+            v.setViewVisibility(R.id.rates, View.GONE)
+        } else {
+            v.setTextViewText(R.id.rates, ratesLine(ctx, rates))
+        }
+
+        v.removeAllViews(R.id.procs)
+        if (st.procs.isEmpty()) {
+            v.setViewVisibility(R.id.procs_head, View.GONE)
+        } else if (procCount == 0) {
+            v.setImageViewResource(R.id.chevron, R.drawable.chevron_right)
+            val top = st.procs.first()
+            val t = SpannableStringBuilder("Süreçler")
+            val start = t.length
+            t.append(" · ${Fmt.procName(top)} ${Fmt.pct(top.cpuPct)}")
+            t.setSpan(ForegroundColorSpan(ctx.getColor(R.color.tertiary)), start, t.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            v.setTextViewText(R.id.procs_title, t)
+        } else {
+            v.setImageViewResource(R.id.chevron, R.drawable.chevron_down)
+            v.setTextViewText(R.id.procs_title, "Süreçler")
+            for (p in st.procs.take(procCount)) {
+                val r = RemoteViews(ctx.packageName, R.layout.row_proc)
+                fill(ctx, r, R.id.bar, R.id.left, R.id.right, minOf(p.cpuPct, 100.0) / 100, R.color.proc,
+                    Fmt.procName(p), "${Fmt.pct(p.cpuPct)} · ${Fmt.procMem(p.memMb)}")
+                v.addView(R.id.procs, r)
+            }
+        }
         return v
     }
 
-    private fun offline(ctx: Context, s: MachineState, now: Long): RemoteViews {
-        val v = RemoteViews(ctx.packageName, R.layout.widget_machine_off)
-        v.setTextViewText(R.id.name, s.machine.name)
-        val text = when {
-            !s.tried -> "checking…"
-            s.okAt > 0 -> "offline · seen ${if (now - s.okAt < 86_400_000) hm.format(Date(s.okAt)) else duration((now - s.okAt) / 1000) + " ago"}"
-            else -> "offline"
+    /** GPU memory bar: (fraction, left, right), or null when the agent reports none. */
+    private fun memBar(g: Gpu, st: Stats): Triple<Double, String, String?>? {
+        val used = g.vramUsedMb
+        val total = g.vramTotalMb
+        if (used != null && total != null && total > 0) {
+            return Triple(used / total, Fmt.memPair(used, total), g.fanPct?.let { String.format(Locale.ROOT, "fan %%%.0f", it) })
         }
-        v.setTextViewText(R.id.status, text)
+        val unified = g.unified ?: (total == null)
+        if (unified && used != null) {
+            return Triple(if (st.memTotalMb > 0) used / st.memTotalMb else 0.0, Fmt.mem(used), "paylaşımlı bellek")
+        }
+        return null
+    }
+
+    private fun row(ctx: Context, label: String, frac: Double, color: Int, left: String, right: String?, second: Double? = null): RemoteViews {
+        val r = RemoteViews(ctx.packageName, R.layout.row_bar)
+        r.setTextViewText(R.id.label, label)
+        fill(ctx, r, R.id.bar, R.id.left, R.id.right, frac, color, left, right, second)
+        return r
+    }
+
+    private fun fill(
+        ctx: Context, v: RemoteViews, bar: Int, leftId: Int, rightId: Int,
+        frac: Double, color: Int, left: String, right: String?, second: Double? = null,
+    ) {
+        val p = (frac.coerceIn(0.0, 1.0) * 1000).toInt()
+        val sp = second?.let { (it.coerceIn(0.0, 1.0) * 1000).toInt() } ?: 0
+        v.setProgressBar(bar, 1000, p, false)
+        v.setInt(bar, "setSecondaryProgress", sp)
+        v.setColorStateList(bar, "setProgressTintList", ColorStateList.valueOf(ctx.getColor(color)))
+        v.setColorStateList(bar, "setSecondaryProgressTintList", ColorStateList.valueOf(ctx.getColor(R.color.swap)))
+        v.setTextViewText(leftId, left)
+        v.setTextViewText(rightId, right ?: "")
+    }
+
+    /** "ağ ↓ 12.3 KB/s ↑ 14.8 KB/s   disk ↓ 62.1 KB/s ↑ 493 KB/s" — labels dim, values medium. */
+    private fun ratesLine(ctx: Context, r: Rates): CharSequence {
+        val dim = ctx.getColor(R.color.secondary)
+        val b = SpannableStringBuilder()
+        fun dimText(t: String) {
+            val s = b.length; b.append(t)
+            b.setSpan(ForegroundColorSpan(dim), s, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        fun value(x: Double) {
+            val s = b.length; b.append(Fmt.rate(x).padEnd(9, ' '))
+            b.setSpan(TypefaceSpan("sans-serif-medium"), s, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        dimText("ağ ↓"); value(r.netRx); dimText(" ↑"); value(r.netTx)
+        if (r.diskRead != null && r.diskWrite != null) {
+            dimText("   disk ↓"); value(r.diskRead); dimText(" ↑"); value(r.diskWrite)
+        }
+        return b
+    }
+
+    /** "CPU 12%  RAM 99%  GPU 68%" with dim labels (desktop LineCard: whole percents). */
+    private fun line(ctx: Context, s: MachineState, st: Stats): RemoteViews {
+        val v = RemoteViews(ctx.packageName, R.layout.card_line)
+        v.setTextViewText(R.id.host, s.machine.name)
+        val dim = ctx.getColor(R.color.secondary)
+        val b = SpannableStringBuilder()
+        fun metric(label: String, pct: Double) {
+            if (b.isNotEmpty()) b.append("   ")
+            val a = b.length; b.append(label).append(' ')
+            b.setSpan(ForegroundColorSpan(dim), a, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val c = b.length; b.append(String.format(Locale.ROOT, "%.0f%%", pct))
+            b.setSpan(TypefaceSpan("sans-serif-medium"), c, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        metric("CPU", st.cpuPct)
+        metric("RAM", if (st.memTotalMb > 0) 100 * st.memUsedMb / st.memTotalMb else 0.0)
+        st.gpus.firstOrNull()?.util?.let { metric("GPU", it) }
+        v.setTextViewText(R.id.metrics, b)
         return v
     }
 
-    private fun pct(x: Double?) = x?.let { "${it.roundToInt()}%" } ?: "–"
-    private fun gb(mb: Double?) = mb?.let { num(it / 1024) } ?: "–"
-    private fun num(x: Double) = if (x < 100) String.format(Locale.ROOT, "%.1f", x) else x.roundToInt().toString()
-    private fun mount(m: String) = m.trimEnd('\\').ifEmpty { m }
-
-    private fun rate(bps: Double): String = when {
-        bps >= 1e9 -> String.format(Locale.ROOT, "%.1fG", bps / 1e9)
-        bps >= 1e6 -> String.format(Locale.ROOT, "%.1fM", bps / 1e6)
-        bps >= 1e3 -> "${(bps / 1e3).roundToInt()}K"
-        else -> "${bps.roundToInt()}B"
-    }
-
-    fun duration(sec: Long): String {
-        val d = sec / 86400; val h = (sec % 86400) / 3600; val m = (sec % 3600) / 60
-        return when {
-            d > 0 -> "${d}d ${h}h"
-            h > 0 -> "${h}h ${m}m"
-            else -> "${m}m"
-        }
+    private fun offline(ctx: Context, s: MachineState): RemoteViews {
+        val v = RemoteViews(ctx.packageName, R.layout.card_off)
+        v.setTextViewText(R.id.host, s.machine.name)
+        v.setTextViewText(R.id.os, Fmt.osName(s.stats?.os ?: Prefs.lastOs(ctx, s.machine)))
+        v.setTextViewText(R.id.seen, when {
+            !s.tried -> "…"
+            s.okAt > 0 -> hm.format(Date(s.okAt))
+            else -> ""
+        })
+        return v
     }
 }

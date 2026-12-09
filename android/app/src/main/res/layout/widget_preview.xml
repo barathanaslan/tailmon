@@ -3,21 +3,21 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:gravity="center"
+    android:padding="12dp"
     android:background="@drawable/root_bg">
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:fontFamily="sans-serif-medium"
-        android:letterSpacing="0.08"
-        android:textSize="20sp"
-        android:textColor="@color/fg"
-        android:text="TAILMON" />
+        android:textStyle="bold"
+        android:textSize="16sp"
+        android:textColor="@color/text"
+        android:text="Tailmon" />
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:fontFamily="monospace"
-        android:textSize="11sp"
-        android:textColor="@color/dim"
-        android:text="mini · box · macbook" />
+        android:layout_marginTop="4dp"
+        android:textSize="13sp"
+        android:textColor="@color/secondary"
+        android:text="makinelerin, canlı" />
 </LinearLayout>
