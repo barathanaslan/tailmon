@@ -532,3 +532,13 @@ repo rename; later phases: ports/ssh/tmux insight, Windows tray.
   `TestFleetKeepsPeersWhenDiscoveryFails` through `/fleet`.
 - Not changed: the agent stays at nice +10; the app is the same except for
   its version.
+
+## Android widget (9 Dec 2026, branch android-widget)
+
+A phone version that only listens: `android/` is a dependency-free Kotlin app (RemoteViews widget,
+foreground service, settings screen with a live preview). It reads each agent's `/stats` over
+Tailscale; nothing changes on the machines. Fetches only while the home screen is in front
+(Usage access), every 5 s by default, offline machines once a minute. Tested on an API 36
+emulator on the mini (AVD `tailmon-test`): 0 fetches in Settings, a browser or with the screen
+off; fetches resume on home; tap refreshes; full-page size fits mini + box + offline MacBook.
+Not yet seen on the real phone (Nothing Phone 3a, Nothing launcher). See `android/README.md`.

@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One online machine: its natural height, plus an equal share of whatever space is left. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:layout_marginBottom="6dp"
+    android:orientation="vertical"
+    android:gravity="center_vertical"
+    android:background="@drawable/card"
+    android:paddingStart="20dp"
+    android:paddingEnd="20dp"
+    android:paddingTop="10dp"
+    android:paddingBottom="10dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/name"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:maxLines="1"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.08"
+                android:textAllCaps="true"
+                android:textSize="24sp"
+                android:textColor="@color/fg" />
+            <TextView
+                android:id="@+id/status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:fontFamily="monospace"
+                android:textSize="13sp"
+                android:textColor="@color/dim" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/cpu_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:layout_width="52dp"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:textSize="13sp"
+                android:textColor="@color/dim"
+                android:text="CPU" />
+            <ProgressBar
+                android:id="@+id/cpu_bar"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="0dp"
+                android:layout_height="10dp"
+                android:layout_weight="1"
+                android:max="1000"
+                android:progressDrawable="@drawable/bar" />
+            <TextView
+                android:id="@+id/cpu_val"
+                android:layout_width="136dp"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:maxLines="1"
+                android:fontFamily="monospace"
+                android:textSize="15sp"
+                android:textColor="@color/fg" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/ram_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:layout_width="52dp"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:textSize="13sp"
+                android:textColor="@color/dim"
+                android:text="RAM" />
+            <ProgressBar
+                android:id="@+id/ram_bar"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="0dp"
+                android:layout_height="10dp"
+                android:layout_weight="1"
+                android:max="1000"
+                android:progressDrawable="@drawable/bar" />
+            <TextView
+                android:id="@+id/ram_val"
+                android:layout_width="136dp"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:maxLines="1"
+                android:fontFamily="monospace"
+                android:textSize="15sp"
+                android:textColor="@color/fg" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/gpu_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:layout_width="52dp"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:textSize="13sp"
+                android:textColor="@color/dim"
+                android:text="GPU" />
+            <ProgressBar
+                android:id="@+id/gpu_bar"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="0dp"
+                android:layout_height="10dp"
+                android:layout_weight="1"
+                android:max="1000"
+                android:progressDrawable="@drawable/bar" />
+            <TextView
+                android:id="@+id/gpu_val"
+                android:layout_width="136dp"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:maxLines="1"
+                android:fontFamily="monospace"
+                android:textSize="15sp"
+                android:textColor="@color/fg" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/vram_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:layout_width="52dp"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:textSize="13sp"
+                android:textColor="@color/dim"
+                android:text="VRAM" />
+            <ProgressBar
+                android:id="@+id/vram_bar"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="0dp"
+                android:layout_height="10dp"
+                android:layout_weight="1"
+                android:max="1000"
+                android:progressDrawable="@drawable/bar" />
+            <TextView
+                android:id="@+id/vram_val"
+                android:layout_width="136dp"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:maxLines="1"
+                android:fontFamily="monospace"
+                android:textSize="15sp"
+                android:textColor="@color/fg" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/disks"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:textSize="13sp"
+            android:textColor="@color/dim" />
+        <TextView
+            android:id="@+id/extra"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:textSize="13sp"
+            android:textColor="@color/dim" />
+</LinearLayout>
