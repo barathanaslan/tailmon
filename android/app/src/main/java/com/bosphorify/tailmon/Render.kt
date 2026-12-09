@@ -26,6 +26,7 @@ object Render {
     private val clock = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
     private val hm = SimpleDateFormat("HH:mm", Locale.ROOT)
     private const val MAX_PROCS = 6
+    private val lastHeight = HashMap<Int, Int>()
 
     // Heights in dp, matching the layouts.
     private const val ROOT = 12 + 30          // root padding + title row
@@ -43,7 +44,9 @@ object Render {
     fun push(ctx: Context) {
         val mgr = AppWidgetManager.getInstance(ctx)
         for (id in mgr.getAppWidgetIds(ComponentName(ctx, TailmonWidget::class.java))) {
-            mgr.updateAppWidget(id, build(ctx, heightOf(mgr, id)))
+            val h = heightOf(mgr, id)
+            if (h != lastHeight[id]) { lastHeight[id] = h; android.util.Log.i("Tailmon", "widget $id height ${h}dp") }
+            mgr.updateAppWidget(id, build(ctx, h))
         }
     }
 
@@ -234,12 +237,12 @@ object Render {
             b.setSpan(ForegroundColorSpan(dim), s, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         fun value(x: Double) {
-            val s = b.length; b.append(Fmt.rate(x).padEnd(9, ' '))
+            val s = b.length; b.append(Fmt.rate(x))
             b.setSpan(TypefaceSpan("sans-serif-medium"), s, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         dimText("ağ ↓"); value(r.netRx); dimText(" ↑"); value(r.netTx)
         if (r.diskRead != null && r.diskWrite != null) {
-            dimText("   disk ↓"); value(r.diskRead); dimText(" ↑"); value(r.diskWrite)
+            dimText("  disk ↓"); value(r.diskRead); dimText(" ↑"); value(r.diskWrite)
         }
         return b
     }

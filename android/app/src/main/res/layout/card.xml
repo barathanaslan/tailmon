@@ -62,7 +62,7 @@
         android:layout_marginTop="9dp"
         android:maxLines="1"
         android:fontFeatureSettings="tnum"
-        android:textSize="12.5sp"
+        android:textSize="11.5sp"
         android:textColor="@color/text" />
 
     <LinearLayout
