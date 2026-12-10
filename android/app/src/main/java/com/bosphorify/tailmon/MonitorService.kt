@@ -96,7 +96,10 @@ class MonitorService : Service() {
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT)
         }
-        registerReceiver(screen, filter, RECEIVER_NOT_EXPORTED)
+        // EXPORTED: USER_PRESENT comes from SystemUI, an app uid, which a NOT_EXPORTED receiver never
+        // hears; after a locked screen-on the loop then never restarted. All three actions are
+        // protected broadcasts, so no ordinary app can send them.
+        registerReceiver(screen, filter, RECEIVER_EXPORTED)
         findLaunchers()
         Store.serviceRunning = true
         Arrangement.load(this)
