@@ -560,3 +560,12 @@ pins kept as on the desktop: `Arrangement.kt`). App = the dropdown full screen, 
 the ⋯ menu (Açılışta başlat, Logu göster, Cihazları düzenle…, Ayarlar…, Tailmon'u durdur), the edit
 list (arrows + eye), a capped log, and a settings page for the phone-only items. Checked on the
 phone by screenshots: toggles, menu, edit list, settings. Not yet: update item (part 2).
+
+0.4.1 (10 Dec, on the phone): the widget and app froze for ~31 h ("Son ölçüm 1871 dk önce"). The
+loop stops on screen off, stops again on a locked screen-on, and waited for USER_PRESENT to restart.
+USER_PRESENT is sent by SystemUI (an app uid), and the receiver was RECEIVER_NOT_EXPORTED, so it never
+arrived (Android's broadcast record: caller com.android.systemui, Tailmon not among the receivers;
+SCREEN_ON from uid 1000 was delivered). Opening the app did not help: it started the service only when
+it was not running. Fix: the receiver is RECEIVER_EXPORTED (all three actions are protected
+broadcasts), and opening the app always starts the service, which restarts the loop. Reproduced and
+fixed on the AVD with a PIN; on the phone the fetch came 0.1 s after a fingerprint unlock.

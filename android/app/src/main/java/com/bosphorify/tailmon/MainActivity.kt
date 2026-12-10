@@ -69,7 +69,8 @@ class MainActivity : Activity() {
         CappedLog.line(this, "app open")
         // Opening Tailmon starts it, as launching the desktop app does; "Tailmon'u durdur" stops it.
         if (!Prefs.enabled(this)) Prefs.setEnabled(this, true)
-        if (!Store.serviceRunning && canRun()) MonitorService.start(this)
+        // Also when it already runs: that restarts its loop and fetches now.
+        if (canRun()) MonitorService.start(this)
         Store.listener = { runOnUiThread { draw() } }
         draw()
     }
