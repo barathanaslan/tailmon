@@ -584,3 +584,54 @@ repo rename; later phases: ports/ssh/tmux insight, Windows tray.
   and in one of three runs alone on the busy mini: no CPU figure after the
   0.3 s wait.
 
+## 2026-11-28 — v0.4.5 menu sampling
+
+- The menu reads the latest completed sample from each device independently.
+  A slow or failed fetch leaves its card in place with the sample age.
+  After a failed sample the agent checks `/health` separately. A reachable
+  device stays reachable while its sample is delayed. Rates read the original
+  sample timestamp and the card uses the local receipt time for its age.
+- Menu refreshes request lite samples unless an expanded, visible process
+  section needs a full sample. The viewer sends only one loopback report
+  request at a time. The menu report starts at most one worker per device
+  on demand, with a four-second sample deadline and a separate one-second
+  health deadline. Workers skip refreshes while a request is active.
+- Before installation, five requests per endpoint on the live tailnet gave
+  a median of 555 ms for Windows full stats and 53 ms for lite stats. The
+  machine was lightly loaded. The menu API after installation
+  serves completed samples and is a separate measure from sample freshness.
+
+  | Local menu API | Median before | Median after | Median payload before → after |
+  |---|---:|---:|---:|
+  | Mac mini | 603 ms | 0.90 ms | 6,984 → 4,686 bytes |
+  | MacBook | 697 ms | 2.40 ms | 6,730 → 4,711 bytes |
+
+- Installed and verified 0.4.5 on the mini and MacBook. Each reports all three
+  devices, including the Windows agent at 0.3.0. On each Mac the 5090 returned
+  ten process rows on selection and zero after the section closed.
+- The regression tests simulate a slow peer under repeated reads, successful
+  health checks with a failed sample, a peer that becomes unreachable, and
+  recovery. Ran the Go suite, targeted Go race tests, the Swift suite and
+  the opt-in live window and live render checks. The known timed local-CPU
+  Swift test passed on the rerun. The historical busy Windows workload
+  was not reproduced on the live box.
+
+## 2026-11-29 — v0.4.6 device presence
+
+- On the mini, the 5090 was already reported offline with a sample from the
+  previous evening. The menu treated any sample as a full card. It now uses
+  confirmed reachability for the card and keeps sample age available on hover
+  and to VoiceOver. Offline devices have a single labelled row.
+- Tested missed samples with a working health endpoint, repeated timeouts,
+  stale-report replay, long idle periods, cold restoration, local path loss,
+  stopped Tailscale, and recovery with the previous process selection.
+- The regular Go suite passed. In a 15,000-request run the resident set grew
+  0.44 MB and the goroutine count returned to four. With the race detector the
+  same memory threshold failed (15.19 MB, then 19.34 MB in isolation). The
+  pre-existing HEAD at 75243c5 also exceeded the 10 MB threshold with the race
+  detector (11.78 MB). No threshold was changed.
+- Installed and restarted the signed app and bundled agent on both Macs.
+  Their local menu endpoints each returned fresh mini and MacBook samples and
+  a timestamped offline verdict for the 5090. All 52 Swift tests passed with
+  live rendering enabled against the installation. The remaining Go tests
+  passed with the race detector. Each Mac retains its previous bundle.

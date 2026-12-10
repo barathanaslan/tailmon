@@ -1,12 +1,12 @@
 // Menu bar label rendering: Stats-style stacked CPU/GPU/RAM columns for the
 // LOCAL machine (read natively by LocalSampler) (tightly packed — owner preference), followed by one letter
-// per OTHER tailnet device colored by status (green live, orange no-agent,
+// per OTHER tailnet device colored by status (green live, muted no-agent,
 // dim offline). Letters come from hostnames with the owner-name prefix
 // stripped: "barathans-5070" -> 5, "barathan's macbook" -> M.
 import AppKit
 
 struct PeerBadge: Equatable {
-    enum Status { case live, noAgent, offline, unknown }
+    typealias Status = DevicePresence
     var letter: String
     var status: Status
 }
@@ -141,8 +141,8 @@ enum IconRenderer {
     private static func color(for s: PeerBadge.Status) -> NSColor {
         switch s {
         case .live: return .systemGreen
-        case .noAgent: return .systemOrange
-        case .offline, .unknown: return .tertiaryLabelColor
+        case .noAgent: return .secondaryLabelColor
+        case .offline, .unreachable, .unknown: return .tertiaryLabelColor
         }
     }
 

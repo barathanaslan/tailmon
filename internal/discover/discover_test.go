@@ -1,6 +1,9 @@
 package discover
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 // Shape captured from a real `tailscale status --json` (trimmed). Includes a
 // phone (android) and an OS-less shared device, both of which must be skipped.
@@ -65,5 +68,11 @@ func TestParseStatusDuplicateHostName(t *testing.T) {
 func TestParseStatusGarbage(t *testing.T) {
 	if _, err := parseStatus([]byte("not json")); err == nil {
 		t.Error("garbage must error")
+	}
+}
+
+func TestStoppedBackendCannotPublishAnEmptyHealthyFleet(t *testing.T) {
+	if _, err := parseStatus([]byte(`{"BackendState":"Stopped","Peer":{}}`)); !errors.Is(err, ErrTailnetDisconnected) {
+		t.Fatalf("disconnected backend: %v", err)
 	}
 }

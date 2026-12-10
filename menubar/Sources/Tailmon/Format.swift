@@ -78,7 +78,9 @@ enum Fmt {
     static func age(_ seconds: TimeInterval) -> String {
         let s = max(0, Int(seconds))
         if s < 60 { return "\(s) sn önce" }
-        return "\(s / 60) dk önce"
+        if s < 3600 { return "\(s / 60) dk önce" }
+        if s < 86_400 { return "\(s / 3600) sa önce" }
+        return "\(s / 86_400) gün önce"
     }
 
     static func kind(_ k: String?) -> String? {

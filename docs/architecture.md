@@ -44,7 +44,8 @@ v1 leaked memory on a MacBook for about ten days. v2's hard rules:
 1. The agent samples **on demand** only. `GET /stats` triggers a sample;
    requests within 1s share one result via a single-flight cache
    (`internal/agent/cache.go`, one slot each for full sample, lite sample,
-   fleet report; discovery is cached 10s). No tickers, no history in the
+   legacy fleet report; discovery is cached 10s). The menu retains one
+   completed snapshot per known device. No tickers, no history in the
    agent — only ONE previous CPU counter reading (lite CPU% delta). Idle
    agent = 0% CPU, flat RSS. The agent runs at lowered priority (nice +10 /
    BELOW_NORMAL_PRIORITY_CLASS) so it never competes with training.
@@ -103,8 +104,31 @@ v1 leaked memory on a MacBook for about ten days. v2's hard rules:
   `host_statistics64` free+inactive pages (same "available" as gopsutil, so
   label == dropdown), `kern.memorystatus_level`, IOAccelerator
   `PerformanceStatistics`. Peer letters: `/health` every 60s.
-- Dropdown: `GET 127.0.0.1:7020/fleet?top=10` every 2s while open, one in
-  flight. Rates from one previous counter snapshot per host. Last reading of
+- Dropdown: `GET 127.0.0.1:7020/fleet?mode=menu&top=10` every 2s while open, one
+  in flight. The agent returns the latest completed snapshots immediately
+  once it has a device list and starts at most one refresh per device on
+  demand. An unselected device uses `/stats?lite=1`; only visible, expanded
+  process lists request `/stats?top=N`. A failed stats request triggers a
+  one-second health check after the four-second sample deadline. Each menu
+  result carries the time of its presence evidence separately from its last
+  measurement. One failed round preserves the previous evidence without
+  renewing it. Two failed rounds establish silence. Only a current tailnet
+  roster can distinguish offline from an unresponsive agent. Menu evidence
+  expires after 25 seconds, allowing the 15-second offline backoff, both
+  request deadlines and two polling ticks.
+- The card, live count and peer letters use the same time-ordered observations
+  keyed by tailnet IP. Closed-menu health observations expire after 75 seconds.
+  The native label tick starts a check when 15 seconds of validity remain.
+  A previously live peer gets one retry after a second on failure. Direct
+  transport failure alone means unreachable. A local path loss invalidates
+  peer observations. A stopped Tailscale backend preserves membership and
+  marks peer state unknown. Disk restoration never supplies peer presence.
+- A live host keeps its card through a delayed measurement. After six seconds
+  stale metrics dim and the header exposes the age through hover and accessibility.
+  Confirmed silent hosts collapse to a labelled row. Recovery restores the
+  user's presentation settings when a fresh sample arrives. Legacy fleet requests
+  keep their synchronous behavior. Rates use one previous counter snapshot
+  per host and the original sample timestamp. Last reading of
   every non-removable disk persisted per host (UserDefaults, pruned after 30
   days unseen) so a sleeping/disabled drive still shows.
 - The window is sized to the content synchronously in the layout pass

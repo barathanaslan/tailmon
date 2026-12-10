@@ -204,3 +204,28 @@ func TestFleetKeepsPeersWhenDiscoveryFails(t *testing.T) {
 		t.Errorf("old list: %d hosts, note %q", len(r.Hosts), r.Note)
 	}
 }
+
+func TestMenuLocalDisconnectKeepsPeersWithoutDeclaringThemOffline(t *testing.T) {
+	s, srv, done := fleetServer(t)
+	defer done()
+	r := getFleet(t, srv, "?mode=menu")
+	if len(r.Hosts) < 2 {
+		t.Fatal("expected a local and a remote host")
+	}
+	s.hosts.mu.Lock()
+	s.hosts.err = discover.ErrTailnetDisconnected
+	s.hosts.triedAt = time.Now()
+	s.hosts.mu.Unlock()
+	r = getFleet(t, srv, "?mode=menu")
+	if !r.TailnetDisconnected || r.Note == "" || len(r.Hosts) < 2 {
+		t.Fatalf("lost outage or roster: %+v", r)
+	}
+	for _, host := range r.Hosts {
+		if host.Source == "local" && host.Status != aggregate.StatusLive {
+			t.Fatalf("local: %+v", host)
+		}
+		if host.Source != "local" && host.Status != "pending" {
+			t.Fatalf("remote: %+v", host)
+		}
+	}
+}

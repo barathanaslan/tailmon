@@ -48,9 +48,12 @@ type tsPeer struct {
 	TailscaleIPs []string `json:"TailscaleIPs"`
 }
 
+var ErrTailnetDisconnected = errors.New("local tailscale is disconnected")
+
 type tsStatus struct {
-	Self *tsPeer            `json:"Self"`
-	Peer map[string]*tsPeer `json:"Peer"`
+	BackendState string             `json:"BackendState"`
+	Self         *tsPeer            `json:"Self"`
+	Peer         map[string]*tsPeer `json:"Peer"`
 }
 
 // Hosts returns Self plus every peer whose OS could run a tailmon agent
@@ -72,6 +75,9 @@ func parseStatus(out []byte) ([]Host, error) {
 	var st tsStatus
 	if err := json.Unmarshal(out, &st); err != nil {
 		return nil, fmt.Errorf("tailscale status returned non-JSON output (%.60q)", firstLine(out))
+	}
+	if st.BackendState != "" && st.BackendState != "Running" {
+		return nil, fmt.Errorf("%w (%s)", ErrTailnetDisconnected, st.BackendState)
 	}
 	var hosts []Host
 	if st.Self != nil {

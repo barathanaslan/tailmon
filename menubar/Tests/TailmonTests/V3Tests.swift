@@ -30,6 +30,44 @@ final class V3Tests: XCTestCase {
         XCTAssertNil(win.cpu.load1)
     }
 
+    @MainActor
+    func testCachedCardAndProcessSelection() throws {
+        let report = try fixture("fleet-v3")
+        let model = FleetModel(preview: true)
+        let initial = try XCTUnwrap(report.hosts.first { $0.os == "windows" && $0.isLive })
+        model.apply(report)
+        model.menuOpen = true
+
+        func processKeys() -> Set<String> {
+            let items = URLComponents(url: model.fleetRequestURL(), resolvingAgainstBaseURL: false)?.queryItems ?? []
+            return Set(items.filter { $0.name == "procs" }.compactMap(\.value))
+        }
+
+        XCTAssertEqual(processKeys(), ["local"])
+        model.toggleExpanded(initial)
+        XCTAssertEqual(processKeys(), ["local", HostKey.of(initial)])
+
+        var failed = report
+        let index = try XCTUnwrap(failed.hosts.firstIndex { $0.id == initial.id })
+        failed.hosts[index].stats = nil
+        failed.hosts[index].status = "live" // /health answered, fresh sample timed out
+        failed.hosts[index].processesCollected = false
+        XCTAssertFalse(model.apply(failed))
+        let delayed = try XCTUnwrap(model.shownHosts.first { $0.id == initial.id })
+        XCTAssertTrue(delayed.hasStaleStats)
+        XCTAssertTrue(model.isCard(delayed))
+        XCTAssertEqual(delayed.stats?.sampledAt, initial.stats?.sampledAt)
+
+        model.toggleExpanded(delayed)
+        XCTAssertEqual(processKeys(), ["local"])
+        model.menuOpen = false
+        XCTAssertTrue(processKeys().isEmpty)
+
+        model.apply(report)
+        let recovered = try XCTUnwrap(model.shownHosts.first { $0.id == initial.id })
+        XCTAssertFalse(recovered.hasStaleStats)
+    }
+
     func testOldAgentStillDecodes() throws {
         // v0.2.0 output (the fixture predates every 0.3.0 field).
         let r = try fixture("fleet")
