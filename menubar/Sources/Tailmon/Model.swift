@@ -7,22 +7,93 @@ struct Report: Decodable {
     var generatedAt: String?
     var hosts: [HostResult]
     var note: String?
+    var tailnetDisconnected: Bool?
+}
+
+enum DevicePresence: String {
+    case live, offline, unreachable
+    case noAgent = "no-agent"
+    case unknown = "pending"
+
+    var label: String {
+        switch self {
+        case .live: return "Ölçüm bekleniyor"
+        case .offline: return "Çevrimdışı"
+        case .noAgent: return "Ajan yanıt vermiyor"
+        case .unreachable: return "Ulaşılamıyor"
+        case .unknown: return "Durum bilinmiyor"
+        }
+    }
+}
+
+// Both the open menu and the closed-menu health check contribute observations.
+// Replaying a cached report cannot renew or override a more recent observation.
+struct PeerObservations {
+    private struct Entry {
+        let status: DevicePresence
+        let at: Date
+        let until: Date
+    }
+
+    private var entries: [String: Entry] = [:]
+    private var validSince = Date.distantPast
+
+    mutating func record(_ status: DevicePresence, key: String, at: Date, lifetime: TimeInterval) {
+        guard status != .unknown, at >= validSince, at > (entries[key]?.at ?? .distantPast) else { return }
+        entries[key] = Entry(status: status, at: at, until: at.addingTimeInterval(lifetime))
+    }
+
+    func status(_ key: String, now: Date) -> DevicePresence {
+        guard let entry = entries[key], now < entry.until else { return .unknown }
+        return entry.status
+    }
+
+    func needsProbe(_ key: String, by deadline: Date) -> Bool {
+        (entries[key]?.until ?? .distantPast) <= deadline
+    }
+
+    mutating func invalidate(at now: Date) {
+        validSince = now
+        entries.removeAll()
+    }
+
+    mutating func retain(_ keys: Set<String>) {
+        entries = entries.filter { keys.contains($0.key) }
+    }
 }
 
 struct HostResult: Decodable, Identifiable {
     var host: String
     var ip: String?
     var os: String?
-    var status: String // live | no-agent | offline
+    var status: String // pending | live | no-agent | offline
     var source: String?
     var error: String?
     var stats: Stats?
+    var presenceAt: String?
+    var statsReceivedAt: String?
+    var statsStale: Bool?
+    var processesCollected: Bool?
+
+    var hasStaleStats: Bool { stats != nil && (statsStale == true || !isLive) }
+
+    func muteMetrics(at now: Date) -> Bool {
+        guard hasStaleStats else { return false }
+        guard let received = statsReceivedAt.flatMap(parseISODate) ?? stats?.sampledDate else { return true }
+        return now.timeIntervalSince(received) > 6
+    }
+
+    func sampleAge(at now: Date) -> String {
+        let date = statsReceivedAt.flatMap(parseISODate) ?? stats?.sampledDate
+        return date.map { "Son ölçüm " + Fmt.age(now.timeIntervalSince($0)) } ?? "Son ölçüm"
+    }
 
     // Host names are not unique on a tailnet (a cloned machine can share its
     // original's hostname); a duplicate id makes ForEach draw both rows from
     // one entry. The tailnet IP is unique per node.
     var id: String { "\(ip ?? "")/\(host)" }
-    var isLive: Bool { status == "live" }
+    var presence: DevicePresence { DevicePresence(rawValue: status) ?? .unknown }
+    var isLive: Bool { presence == .live }
 }
 
 // AgentRegistry remembers every node that has ever answered with a live

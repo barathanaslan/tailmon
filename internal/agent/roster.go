@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -95,14 +96,21 @@ func (r *roster) ask(done chan struct{}) {
 	r.mu.Unlock()
 }
 
-// note is the line a report carries when its list is old because tailscale
-// keeps failing: the machines shown are the ones known at that time. Empty
-// while the list is current or only briefly behind.
-func (r *roster) note() string {
+// A stale roster can still be used to contact its peers. An explicit local
+// disconnect also invalidates any conclusions drawn from their silence.
+func (r *roster) condition() (note string, disconnected bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.err == nil || r.gotAt.IsZero() || time.Since(r.gotAt) < r.staleAfter {
-		return ""
+	if errors.Is(r.err, discover.ErrTailnetDisconnected) {
+		return r.err.Error(), true
 	}
-	return fmt.Sprintf("tailscale status failing (%v); device list from %s", r.err, r.gotAt.Format("15:04"))
+	if r.err == nil || r.gotAt.IsZero() || time.Since(r.gotAt) < r.staleAfter {
+		return "", false
+	}
+	return fmt.Sprintf("tailscale status failing (%v); device list from %s", r.err, r.gotAt.Format("15:04")), false
+}
+
+func (r *roster) note() string {
+	note, _ := r.condition()
+	return note
 }

@@ -120,15 +120,16 @@ enum CardLayout {
     /// 14pt bars 6pt apart, a GPU pair of 14 + 1 + 11 with 2pt of air above
     /// and below, a 12pt rates line, a 14pt processes line, 14pt process rows
     /// 2pt apart. LayoutTests checks it against the rendered card.
-    static func fullHeight(gpus: [Stats.GPU], disks: Int, hasRates: Bool, procs: Int, procsOpen: Bool) -> CGFloat {
+    static func fullHeight(gpus: [Stats.GPU], disks: Int, hasRates: Bool, procs: Int,
+                           procsOpen: Bool, processControl: Bool = false) -> CGFloat {
         var grid: CGFloat = 14 + 6 + 14 // CPU, RAM
         for g in gpus { grid += 6 + (hasMemoryBar(g) ? 30 : 18) }
         grid += CGFloat(disks) * (6 + 14)
         var h: CGFloat = 10 + 15 + 9 + grid + 10
         if hasRates { h += 9 + 12 }
-        if procs > 0 {
+        if procs > 0 || processControl {
             h += 9 + 14
-            if procsOpen { h += 1 + 5 + CGFloat(procs) * 14 + CGFloat(procs - 1) * 2 }
+            if procsOpen && procs > 0 { h += 1 + 5 + CGFloat(procs) * 14 + CGFloat(procs - 1) * 2 }
         }
         return h
     }

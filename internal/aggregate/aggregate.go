@@ -39,13 +39,20 @@ type HostResult struct {
 	Source string        `json:"source,omitempty"` // "local" (in-process) or "agent"
 	Error  string        `json:"error,omitempty"`
 	Stats  *sample.Stats `json:"stats"`
+
+	// The menu report keeps the last sample independently of agent health.
+	PresenceAt         *time.Time `json:"presence_at,omitempty"` // last evidence supporting status
+	StatsReceivedAt    *time.Time `json:"stats_received_at,omitempty"`
+	StatsStale         bool       `json:"stats_stale,omitempty"`
+	ProcessesCollected *bool      `json:"processes_collected,omitempty"`
 }
 
 type Report struct {
-	Schema      int          `json:"schema"`
-	GeneratedAt time.Time    `json:"generated_at"`
-	Hosts       []HostResult `json:"hosts"`
-	Note        string       `json:"note,omitempty"`
+	Schema              int          `json:"schema"`
+	GeneratedAt         time.Time    `json:"generated_at"`
+	Hosts               []HostResult `json:"hosts"`
+	Note                string       `json:"note,omitempty"`
+	TailnetDisconnected bool         `json:"tailnet_disconnected,omitempty"`
 }
 
 // NewClient returns the HTTP client used for agent requests: tight timeout,
@@ -64,11 +71,20 @@ func NewClient() *http.Client {
 // FetchStats GETs one agent's /stats. Shared by `json` and the TUI.
 // top > 0 requests that many top processes (?top=N); 0 means server default.
 func FetchStats(ctx context.Context, client *http.Client, ip string, port, top int) (*sample.Stats, error) {
-	url := fmt.Sprintf("http://%s:%d/stats", ip, port)
+	path := "/stats"
 	if top > 0 {
-		url += fmt.Sprintf("?top=%d", sample.ClampTop(top))
+		path += fmt.Sprintf("?top=%d", sample.ClampTop(top))
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	return fetchStats(ctx, client, ip, port, path)
+}
+
+// FetchLiteStats requests the same metrics without process enumeration.
+func FetchLiteStats(ctx context.Context, client *http.Client, ip string, port int) (*sample.Stats, error) {
+	return fetchStats(ctx, client, ip, port, "/stats?lite=1")
+}
+
+func fetchStats(ctx context.Context, client *http.Client, ip string, port int, path string) (*sample.Stats, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://%s:%d%s", ip, port, path), nil)
 	if err != nil {
 		return nil, err
 	}

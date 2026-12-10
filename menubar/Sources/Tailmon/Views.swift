@@ -37,12 +37,8 @@ struct FleetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: CardLayout.spacing) {
             if model.editing { editHeader } else { header }
-            if let note = model.report?.note {
-                Text(note).font(.system(size: 10)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let err = model.fleetError {
-                Text(err).font(.system(size: 10)).foregroundStyle(.orange)
+            if let notice = model.fleetNotice {
+                Text(notice).font(.system(size: 10)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if model.report == nil && model.fleetError == nil {
@@ -103,15 +99,6 @@ struct FleetView: View {
                 Text(summary).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer()
-            if let at = model.receivedAt {
-                // Only worth a glance when the data is stale (polls run every 2s).
-                TimelineView(.periodic(from: at, by: 1)) { ctx in
-                    let age = ctx.date.timeIntervalSince(at)
-                    if age > 5 {
-                        Text(Fmt.age(age)).font(.system(size: 10)).foregroundStyle(.orange)
-                    }
-                }
-            }
             moreMenu
         }
         .padding(.horizontal, 2)
@@ -120,7 +107,7 @@ struct FleetView: View {
     /// "4/5 canlı", plus "· 1 gizli" so a hidden device is not forgotten.
     private var summary: String {
         let shown = model.shownHosts
-        var text = "\(shown.filter(model.isCard).count)/\(shown.count) canlı"
+        var text = "\(shown.filter(\.isLive).count)/\(shown.count) canlı"
         if model.hiddenCount > 0 { text += " · \(model.hiddenCount) gizli" }
         return text
     }
@@ -219,7 +206,7 @@ struct HostCard: View {
             // The header line is the switch between the card and its one-line form.
             Button(action: { model.toggleCard(result) }) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Circle().fill(Palette.live).frame(width: 6, height: 6)
+                    Circle().fill(deviceColor(result)).frame(width: 6, height: 6)
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
                     Text(result.host).font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
@@ -234,12 +221,17 @@ struct HostCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            MetricsGrid(stats: s, disks: model.disks(for: result))
-            RatesLine(rates: model.rates[HostKey.of(result)])
-            ProcessList(
-                procs: Array((s.topProcs ?? []).prefix(Self.maxProcs)),
-                expanded: model.isExpanded(result),
-                toggle: { model.toggleExpanded(result) })
+            .accessibilityValue(result.hasStaleStats ? result.sampleAge(at: Date()) : "")
+            Group {
+                MetricsGrid(stats: s, disks: model.disks(for: result))
+                RatesLine(rates: model.rates[HostKey.of(result)])
+                ProcessList(
+                    procs: Array((s.topProcs ?? []).prefix(Self.maxProcs)),
+                    expanded: model.isExpanded(result),
+                    collected: result.processesCollected,
+                    toggle: { model.toggleExpanded(result) })
+            }
+            .opacity(result.muteMetrics(at: Date()) ? 0.68 : 1)
         }
         .padding(.horizontal, 10).padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 9).fill(.quaternary.opacity(0.6)))
@@ -252,7 +244,7 @@ struct HostCard: View {
     }
 
     private func agentTooltip(_ s: Stats) -> String {
-        var parts = ["tailmon ajanı"]
+        var parts = result.hasStaleStats ? [result.sampleAge(at: Date()), "tailmon ajanı"] : ["tailmon ajanı"]
         if let v = s.agent?.version { parts.append(v) }
         if let rss = s.agent?.rssMb { parts.append(String(format: "%.0f MB", rss)) }
         return parts.joined(separator: " · ")
@@ -488,10 +480,11 @@ struct RatesLine: View {
 struct ProcessList: View {
     let procs: [Stats.Proc]
     let expanded: Bool
+    let collected: Bool?
     let toggle: () -> Void
 
     var body: some View {
-        if !procs.isEmpty {
+        if collected != nil || !procs.isEmpty {
             VStack(alignment: .leading, spacing: 1) {
                 Button(action: toggle) {
                     HStack(spacing: 5) {
@@ -500,7 +493,9 @@ struct ProcessList: View {
                             .rotationEffect(.degrees(expanded ? 90 : 0))
                             .frame(width: 9)
                         Text("Süreçler")
-                        if !expanded, let p = procs.first {
+                        if expanded && collected == false {
+                            Text("· bekleniyor").foregroundStyle(.tertiary)
+                        } else if !expanded, let p = procs.first {
                             Text("· \(Fmt.procName(p)) \(Fmt.pct(p.cpuPct))")
                                 .foregroundStyle(.tertiary)
                                 .lineLimit(1).truncationMode(.tail)
@@ -512,7 +507,7 @@ struct ProcessList: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                if expanded {
+                if expanded && collected != false && !procs.isEmpty {
                     VStack(spacing: 2) {
                         ForEach(procs) { p in
                             InBar(fills: [(min(p.cpuPct, 100) / 100, Palette.proc)],
@@ -542,7 +537,7 @@ struct LineCard: View {
         let s = model.displayStats(result)!
         Button(action: { model.toggleCard(result) }) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Circle().fill(Palette.live).frame(width: 6, height: 6)
+                Circle().fill(deviceColor(result)).frame(width: 6, height: 6)
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
                 Text(result.host).font(.system(size: 12, weight: .semibold))
                     .lineLimit(1).truncationMode(.middle)
@@ -554,12 +549,15 @@ struct LineCard: View {
                     if let g = s.gpu?.first?.utilPct { metric("GPU", g) }
                 }
                 .fixedSize()
+                .opacity(result.muteMetrics(at: Date()) ? 0.68 : 1)
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 9).fill(.quaternary.opacity(0.6)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(result.hasStaleStats ? result.sampleAge(at: Date()) : "Kartı aç")
+        .accessibilityValue(result.hasStaleStats ? result.sampleAge(at: Date()) : "")
     }
 
     private func ramPct(_ s: Stats) -> Double {
@@ -573,6 +571,10 @@ struct LineCard: View {
         }
         .font(.system(size: 10))
     }
+}
+
+private func deviceColor(_ result: HostResult) -> Color {
+    result.isLive ? Palette.live : .secondary.opacity(0.6)
 }
 
 // MARK: - Edit list (order and hiding)
@@ -655,21 +657,25 @@ struct EditRow: View {
 
 /// An offline / agent-less host: the same card as a live host, header only.
 struct OfflineRow: View {
+    @EnvironmentObject var model: FleetModel
     let result: HostResult
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Circle().fill(result.status == "offline" ? Color.secondary.opacity(0.6) : .orange)
+            Circle().fill(deviceColor(result))
                 .frame(width: 6, height: 6)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
             Text(result.host).font(.system(size: 12, weight: .semibold)).lineLimit(1)
             Text(Fmt.osName(result.os ?? result.stats?.os)).font(.system(size: 11))
             Spacer(minLength: 0)
+            if result.presence != .unknown || model.fleetNotice == nil {
+                Text(result.presence.label).font(.system(size: 10)).fixedSize()
+            }
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 9).fill(.quaternary.opacity(0.35)))
-        .help(result.status == "offline" ? "çevrimdışı" : "açık · ajan yanıt vermiyor")
+        .help(result.stats == nil ? result.presence.label : result.sampleAge(at: Date()))
     }
 }
 

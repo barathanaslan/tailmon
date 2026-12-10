@@ -5,8 +5,9 @@
 // probe every 60s for their letters. Zero subprocesses, zero HTTP to the
 // local agent, zero process scans.
 //
-// Menu OPEN: one GET http://127.0.0.1:7020/fleet?top=10 every 2s, at most one
-// in flight. The local agent fans out to the tailnet and caches for 1s.
+// Menu OPEN: one local /fleet?mode=menu request every 2s, at most one in
+// flight. The report reads completed peer samples and asks for processes
+// only on cards whose process lists are visible.
 //
 // No history: latest report, one previous counter snapshot per host (rates)
 // and a small persisted last-known disk map (HostMemory).
@@ -14,6 +15,7 @@
 // NO power controls anywhere in this app — owner rule (2026-07-10).
 import AppKit
 import Foundation
+import Network
 import ServiceManagement
 import SwiftUI
 
@@ -60,7 +62,6 @@ final class FleetModel: ObservableObject {
     }
 
     private var labelTimer: Timer?
-    private var probeTimer: Timer?
     private var fleetTimer: Timer?
     private var fleetTask: Task<Void, Never>?
     private var probeTask: Task<Void, Never>?
@@ -79,7 +80,13 @@ final class FleetModel: ObservableObject {
     // Peers learned from the last successful fleet fetch, persisted so the
     // label can show device status from the very first (menu-closed) tick.
     private var knownPeers: [(name: String, ip: String)] = []
-    private var peerStatuses: [String: PeerBadge.Status] = [:]
+    private var observations = PeerObservations()
+    private let pathMonitor = NWPathMonitor()
+    @Published private(set) var networkAvailable = true
+    // A menu probe may take 15s of backoff, 5s of requests and two polling ticks.
+    static let menuEvidenceLifetime: TimeInterval = 25
+    // Allow for a 60s timer, its tolerance and a health retry.
+    static let badgeEvidenceLifetime: TimeInterval = 75
     private var agents = AgentRegistry()
 
     static let labelInterval: TimeInterval = 5
@@ -98,8 +105,8 @@ final class FleetModel: ObservableObject {
         probe.timeoutIntervalForResource = 3
         probe.httpMaximumConnectionsPerHost = 1
         probeSession = URLSession(configuration: probe)
-        // A cold fleet report can take ~0.6s (local sample) + up to 2.5s (a
-        // slow peer); the agent bounds the whole report at 8s.
+        // Allow for cold discovery and for an older agent's synchronous
+        // /fleet response when the app launches before its agent is updated.
         let fleet = URLSessionConfiguration.ephemeral
         fleet.timeoutIntervalForRequest = 9
         fleet.timeoutIntervalForResource = 10
@@ -123,6 +130,10 @@ final class FleetModel: ObservableObject {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         log.line("launch \(v ?? "?")")
 
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor in self?.setNetworkAvailable(path.status == .satisfied) }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "tailmon.network-path"))
         restoreLastReport() // the first open shows the last view instantly
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
@@ -132,12 +143,10 @@ final class FleetModel: ObservableObject {
 
         _ = sampler.sample() // prime CPU tick deltas
         labelTimer = makeTimer(Self.labelInterval) { $0.refreshLabel() }
-        probeTimer = makeTimer(Self.probeInterval) { $0.probePeers() }
         // First real label after 1s (CPU% needs two tick readings), then one
         // probe so the letters are colored right away.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             self?.refreshLabel()
-            self?.probePeers()
             self?.refreshFleet(force: true) // one warm-up fetch: fresh data for the first open
         }
         // No local agent (fresh cask install): register it from the bundled binary.
@@ -149,6 +158,8 @@ final class FleetModel: ObservableObject {
         }
         updateNowIfAsked()
     }
+
+    deinit { pathMonitor.cancel() }
 
     private func makeTimer(_ interval: TimeInterval, _ body: @escaping @MainActor (FleetModel) -> Void) -> Timer {
         let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
@@ -167,6 +178,8 @@ final class FleetModel: ObservableObject {
         fleetTimer?.invalidate()
         fleetTimer = nil
         if menuOpen {
+            probeTask?.cancel()
+            refreshPresence(now: Date())
             estimateRoom()
             checkForUpdate()
             refreshCanSelfUpdate()
@@ -390,7 +403,9 @@ final class FleetModel: ObservableObject {
         var next = s
         next.cpuPct = s.cpuPct ?? lastLocal.cpuPct // keep the last good CPU reading
         if next != lastLocal { lastLocal = next }
+        refreshPresence(now: Date())
         renderIcon()
+        if !menuOpen { probePeers() }
     }
 
     private func renderIcon() {
@@ -406,49 +421,111 @@ final class FleetModel: ObservableObject {
     private func probePeers() {
         // While the menu is open the fleet report carries the statuses.
         guard !menuOpen, probeTask == nil, !knownPeers.isEmpty else { return }
-        let peers = knownPeers
+        guard networkAvailable else { return }
+        let started = Date()
+        let due = started.addingTimeInterval(Self.badgeEvidenceLifetime - Self.probeInterval)
+        let peers = knownPeers.filter { observations.needsProbe($0.ip, by: due) }
+            .map { (ip: $0.ip, live: observations.status($0.ip, now: started) == .live) }
+        guard !peers.isEmpty else { return }
         let session = probeSession
         probeTask = Task { [weak self] in
-            let results = await withTaskGroup(of: (String, PeerBadge.Status).self) { group in
+            let results = await withTaskGroup(of: (String, DevicePresence, Date).self) { group in
                 for peer in peers {
-                    group.addTask { (peer.name, await FleetModel.probe(session, ip: peer.ip)) }
+                    group.addTask {
+                        let status = await FleetModel.checkHealth(wasLive: peer.live) {
+                            await FleetModel.probe(session, ip: peer.ip)
+                        }
+                        return (peer.ip, status, Date())
+                    }
                 }
-                var out: [(String, PeerBadge.Status)] = []
-                for await r in group { out.append(r) }
+                var out: [(String, DevicePresence, Date)] = []
+                for await result in group { out.append(result) }
                 return out
             }
             guard let self else { return }
             self.probeTask = nil
-            for (name, status) in results { self.peerStatuses[name] = status }
+            guard !Task.isCancelled, !self.menuOpen, self.networkAvailable else { return }
             var learned = false
-            for peer in peers where self.peerStatuses[peer.name] == .live {
-                learned = self.agents.recordLive(host: peer.name, ip: peer.ip) || learned
+            for (ip, status, at) in results where self.knownPeers.contains(where: { $0.ip == ip }) {
+                self.observations.record(status, key: ip, at: at, lifetime: Self.badgeEvidenceLifetime)
+                if status == .live { learned = self.agents.recordLive(host: "", ip: ip) || learned }
             }
             if learned { self.saveAgents() }
+            self.refreshPresence(now: Date())
             self.renderIcon()
         }
     }
 
-    nonisolated private static func probe(_ session: URLSession, ip: String) async -> PeerBadge.Status {
+    nonisolated static func checkHealth(wasLive: Bool, probe: () async -> DevicePresence) async -> DevicePresence {
+        let first = await probe()
+        guard wasLive, first != .live, !Task.isCancelled else { return first }
+        do { try await Task.sleep(for: .seconds(1)) } catch { return .unknown }
+        return await probe()
+    }
+
+    nonisolated private static func probe(_ session: URLSession, ip: String) async -> DevicePresence {
         guard let url = URL(string: "http://\(ip):7020/health") else { return .unknown }
         do {
-            let (_, resp) = try await session.data(from: url)
-            return (resp as? HTTPURLResponse)?.statusCode == 200 ? .live : .noAgent
-        } catch let e as URLError where e.code == .timedOut {
-            return .offline // tailscale blackholes offline IPs
+            let (_, response) = try await session.data(from: url)
+            return (response as? HTTPURLResponse)?.statusCode == 200 ? .live : .noAgent
         } catch {
-            return .noAgent // reachable, port closed
+            // A transport failure alone cannot tell whether the remote machine is off.
+            return .unreachable
         }
     }
 
+    func setNetworkAvailable(_ available: Bool, now: Date = Date()) {
+        guard available != networkAvailable else { return }
+        networkAvailable = available
+        observations.invalidate(at: now)
+        probeTask?.cancel()
+        fleetTask?.cancel()
+        fleetTask = nil
+        refreshPresence(now: now)
+        renderIcon()
+        if available && !isPreview {
+            if menuOpen { refreshFleet() } else { probePeers() }
+        }
+    }
+
+    private func displayedPresence(_ key: String, now: Date) -> DevicePresence {
+        let status = observations.status(key, now: now)
+        if !networkAvailable { return .unknown }
+        if report?.note != nil && status != .live { return .unknown }
+        return status
+    }
+
+    private func refreshPresence(now: Date) {
+        var next = hosts
+        var changed = false
+        for i in next.indices {
+            if next[i].source != "local" {
+                let status = displayedPresence(HostKey.of(next[i]), now: now)
+                if next[i].presence != status {
+                    if status == .live { next[i].stats = nil } // wait for a new sample after recovery
+                    next[i].status = status.rawValue
+                    changed = true
+                }
+            }
+            if next[i].stats != nil, next[i].statsStale != true,
+               let at = receivedAt, now.timeIntervalSince(at) > 6 {
+                next[i].statsStale = true
+                changed = true
+            }
+        }
+        if changed { hosts = next }
+    }
+
     private func saveAgents() {
-        UserDefaults.standard.set(agents.keys.sorted(), forKey: Self.agentsKey)
+        if !isPreview {
+            UserDefaults.standard.set(agents.keys.sorted(), forKey: Self.agentsKey)
+        }
     }
 
     // Every peer is still probed (that is how a freshly installed agent gets
     // noticed), but only nodes that have run an agent get a letter.
     // Hidden devices get no letter, and the letters follow the user's order.
-    private func currentBadges() -> [PeerBadge] {
+    func currentBadges(now: Date = Date()) -> [PeerBadge] {
         knownPeers
             .filter { agents.contains(host: $0.name, ip: $0.ip) }
             .map { (peer: $0, key: AgentRegistry.key(host: $0.name, ip: $0.ip)) }
@@ -462,7 +539,7 @@ final class FleetModel: ObservableObject {
             .map {
                 PeerBadge(
                     letter: IconInfo.badgeLetter(for: $0.element.peer.name),
-                    status: peerStatuses[$0.element.peer.name] ?? .unknown)
+                    status: displayedPresence($0.element.key, now: now))
             }
     }
 
@@ -485,17 +562,11 @@ final class FleetModel: ObservableObject {
                 return (h.host, ip)
             }
             .sorted { $0.name < $1.name }
-        let names = Set(knownPeers.map(\.name))
-        peerStatuses = peerStatuses.filter { names.contains($0.key) } // bounded
-        for h in report.hosts where h.source != "local" {
-            switch h.status {
-            case "live": peerStatuses[h.host] = .live
-            case "offline": peerStatuses[h.host] = .offline
-            default: peerStatuses[h.host] = .noAgent
-            }
+        observations.retain(Set(knownPeers.map(\.ip)))
+        if !isPreview {
+            UserDefaults.standard.set(
+                knownPeers.map { ["name": $0.name, "ip": $0.ip] }, forKey: Self.peersKey)
         }
-        UserDefaults.standard.set(
-            knownPeers.map { ["name": $0.name, "ip": $0.ip] }, forKey: Self.peersKey)
     }
 
     // MARK: - Fleet (menu open only)
@@ -504,15 +575,17 @@ final class FleetModel: ObservableObject {
         guard menuOpen || force, fleetTask == nil else { return }
         if menuOpen && !force { refreshLabel() } // local card: native numbers every 2s while open
         let session = fleetSession
+        let url = fleetRequestURL()
         fleetTask = Task { [weak self] in
-            let result = await FleetModel.fetchFleet(session)
+            let result = await FleetModel.fetchFleet(session, url: url)
             guard let self, !Task.isCancelled else { return }
             self.fleetTask = nil
             switch result {
             case .success(let (r, data)):
-                self.lastReportData = data
-                self.apply(r)
-                self.persistLastReport(force: false)
+                if self.apply(r) {
+                    self.lastReportData = data
+                    self.persistLastReport(force: false)
+                }
             case .failure(let e):
                 let msg = FleetModel.describe(e)
                 if self.fleetError != msg { self.log.line("fleet fetch failed: \(e)") }
@@ -521,33 +594,93 @@ final class FleetModel: ObservableObject {
         }
     }
 
-    /// Applies one fleet report (internal for tests).
-    func apply(_ r: Report, now: Date = Date()) {
+    func fleetRequestURL() -> URL {
+        var url = URLComponents(url: Self.fleetURL, resolvingAgainstBaseURL: false)!
+        var query = url.queryItems ?? []
+        query.append(URLQueryItem(name: "mode", value: "menu"))
+        if menuOpen && !editing {
+            let openCards = cardPlan.open
+            for host in shownHosts where openCards.contains(HostKey.of(host)) && isExpanded(host) {
+                let key = host.source == "local" ? "local" : HostKey.of(host)
+                query.append(URLQueryItem(name: "procs", value: key))
+            }
+        }
+        url.queryItems = query
+        return url.url!
+    }
+
+    /// Applies a report and indicates whether it can replace the saved snapshot.
+    @discardableResult
+    func apply(_ r: Report, now: Date = Date()) -> Bool {
+        if r.tailnetDisconnected == true { observations.invalidate(at: now) }
         report = r
         receivedAt = now
         fleetError = nil
         if agents.record(r.hosts) { saveAgents() }
         updatePeers(from: r)
 
-        let visible = agents.visible(r.hosts)
+        let previous = Dictionary(hosts.map { (HostKey.of($0), $0) }, uniquingKeysWith: { first, _ in first })
+        let previousLocal = hosts.first { $0.source == "local" }
+        var usedPreviousSample = false
+        var merged = r.hosts.map { host in
+            var next = host
+            let old = previous[HostKey.of(host)] ?? (host.source == "local" ? previousLocal : nil)
+            // The menu agent has its own cache. Bridge a cold restart or
+            // the short interval where the app still talks to a legacy agent.
+            if next.stats == nil, let old, old.stats != nil {
+                usedPreviousSample = true
+                next.stats = old.stats
+                next.statsReceivedAt = old.statsReceivedAt
+                next.statsStale = true
+            }
+            if host.source != "local" {
+                let key = HostKey.of(host)
+                // 0.4.5 has cached samples but no presence timestamp. Its stale
+                // green cannot be renewed just because another report arrived.
+                let legacyAt = host.isLive && host.statsStale == true
+                    ? host.statsReceivedAt.flatMap(parseISODate) ?? .distantPast : now
+                let at = host.presenceAt.flatMap(parseISODate) ?? legacyAt
+                if networkAvailable && r.tailnetDisconnected != true && (r.note == nil || host.isLive) {
+                    observations.record(host.presence, key: key, at: min(at, now), lifetime: Self.menuEvidenceLifetime)
+                }
+                next.status = displayedPresence(key, now: now).rawValue
+                if next.isLive && next.hasStaleStats && (old?.isLive != true || old?.stats == nil) {
+                    next.stats = nil
+                }
+            }
+            return next
+        }
+        if r.note != nil {
+            let reported = Set(merged.map(HostKey.of))
+            merged.append(contentsOf: hosts.filter { $0.source != "local" && !reported.contains(HostKey.of($0)) }.map {
+                var host = $0
+                if host.stats != nil { usedPreviousSample = true }
+                host.statsStale = true
+                host.status = displayedPresence(HostKey.of(host), now: now).rawValue
+                return host
+            })
+        }
+        let visible = agents.visible(merged)
         var mem = memory
         var keys = Set<String>()
         for h in visible {
             let key = HostKey.of(h)
             keys.insert(key)
-            if h.isLive, let s = h.stats {
+            if h.isLive, !h.hasStaleStats, let s = h.stats {
                 mem.recordLive(host: key, disks: s.disks ?? [], now: now)
                 rateTracker.update(host: key, stats: s)
             }
         }
-        rateTracker.retain(hosts: keys)
+        rateTracker.retain(hosts: Set(visible.filter(\.isLive).map(HostKey.of)))
         if mem != memory {
             memory = mem
-            memory.save()
+            if !isPreview { memory.save() }
         }
         if rates != rateTracker.rates { rates = rateTracker.rates }
         hosts = visible
         if r.note == nil { // a degraded report does not know the fleet
+            let expansions = procsExpanded.filter { keys.contains($0.key) }
+            if expansions != procsExpanded { procsExpanded = expansions }
             var kept = arrangement
             kept.retain(agents.keys.union(keys))
             if kept != arrangement {
@@ -556,11 +689,12 @@ final class FleetModel: ObservableObject {
             }
         }
         renderIcon()
+        return !usedPreviousSample && r.hosts.contains { $0.stats != nil }
     }
 
-    nonisolated private static func fetchFleet(_ session: URLSession) async -> Result<(Report, Data), Error> {
+    nonisolated private static func fetchFleet(_ session: URLSession, url: URL) async -> Result<(Report, Data), Error> {
         do {
-            let (data, resp) = try await session.data(from: fleetURL)
+            let (data, resp) = try await session.data(from: url)
             if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
                 throw FleetError.status(http.statusCode)
             }
@@ -614,9 +748,18 @@ final class FleetModel: ObservableObject {
               let r = try? tailmonJSONDecoder().decode(Report.self, from: data) else { return }
         let saved = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
             .contentModificationDate ?? Date.distantPast
+        restore(r, saved: saved)
+    }
+
+    func restore(_ r: Report, saved: Date) {
         report = r
         receivedAt = saved
-        hosts = agents.visible(r.hosts)
+        hosts = agents.visible(r.hosts).map {
+            var host = $0
+            host.status = host.source == "local" ? "live" : DevicePresence.unknown.rawValue
+            host.statsStale = host.stats != nil
+            return host
+        }
     }
 
     // MARK: - View helpers
@@ -645,11 +788,11 @@ final class FleetModel: ObservableObject {
 
     func toggleExpanded(_ h: HostResult) {
         procsExpanded[HostKey.of(h)] = !isExpanded(h)
+        if !isPreview { refreshFleet() }
     }
 
     // MARK: - Arrangement (order, hidden devices, one-line cards)
 
-    /// A live device with stats draws as a card; any other is one grey line.
     func isCard(_ h: HostResult) -> Bool { h.isLive && h.stats != nil }
 
     func isHidden(_ h: HostResult) -> Bool { arrangement.hidden.contains(HostKey.of(h)) }
@@ -666,12 +809,18 @@ final class FleetModel: ObservableObject {
 
     var hiddenCount: Int { hosts.filter(isHidden).count }
 
-    /// Room for the device list: the dropdown's room minus its padding, the
-    /// header line and the one-line notices above the list.
+    var fleetNotice: String? {
+        if !networkAvailable { return "Ağ bağlantısı yok" }
+        if let fleetError, receivedAt.map({ Date().timeIntervalSince($0) > 6 }) ?? true { return fleetError }
+        if report?.tailnetDisconnected == true { return "Tailscale bağlantısı yok" }
+        if report?.note != nil { return "Tailscale cihaz listesi güncellenemiyor" }
+        return nil
+    }
+
+    /// Room left under the header and the single fleet-wide notice.
     var listRoom: CGFloat {
         var chrome: CGFloat = 10 + 16 + CardLayout.spacing + 10
-        if report?.note != nil { chrome += 12 + CardLayout.spacing }
-        if fleetError != nil { chrome += 12 + CardLayout.spacing }
+        if fleetNotice != nil { chrome += 12 + CardLayout.spacing }
         return room - chrome
     }
 
@@ -682,9 +831,14 @@ final class FleetModel: ObservableObject {
             guard isCard(h), let s = displayStats(h) else {
                 return CardLayout.Item(key: key, full: nil, pin: nil)
             }
+            let count = min(s.topProcs?.count ?? 0, HostCard.maxProcs)
+            let expanded = isExpanded(h)
+            // Reserve the process rows through a fetch so the arrival of
+            // processes cannot close the same card and stop its collection.
+            let reserved = h.processesCollected != nil && expanded ? HostCard.maxProcs : count
             let full = CardLayout.fullHeight(
                 gpus: s.gpu ?? [], disks: disks(for: h).count, hasRates: rates[key] != nil,
-                procs: min(s.topProcs?.count ?? 0, HostCard.maxProcs), procsOpen: isExpanded(h))
+                procs: reserved, procsOpen: expanded, processControl: h.processesCollected != nil)
             return CardLayout.Item(key: key, full: full, pin: arrangement.pinned[key])
         }
         return CardLayout.plan(items, room: listRoom)

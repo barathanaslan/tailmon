@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -49,6 +50,7 @@ const (
 // config makes the handler testable: discovery and the peer port can be
 // swapped out. The zero value means production behavior.
 type config struct {
+	ctx         context.Context
 	hosts       func(context.Context) ([]discover.Host, error)
 	port        int
 	fetch       func(ctx context.Context, client *http.Client, ip string, port, top int) (*sample.Stats, error)
@@ -64,6 +66,7 @@ type server struct {
 	lite   *flight[*sample.Stats]
 	hosts  *roster
 	fleet  *flight[*aggregate.Report]
+	menu   *menuFleet
 	client *http.Client
 }
 
@@ -73,6 +76,7 @@ type server struct {
 //	GET /stats?lite=1  no process enumeration (top_procs empty)
 //	GET /health        the agent's own footprint
 //	GET /fleet?top=N   the whole tailnet as one report — loopback clients only
+//	GET /fleet?mode=menu&procs=local&procs=IP   cached, independent per-device snapshots
 func Handler() http.Handler { return newServer(config{}) }
 
 func newServer(cfg config) *server {
@@ -111,6 +115,47 @@ func newServer(cfg config) *server {
 		}
 		return report, nil
 	})
+
+	// The menu worker budgets each request through its own context. Reuse the
+	// transport and its idle pool without applying the legacy client deadline.
+	menuClient := *s.client
+	menuClient.Timeout = 0
+	s.menu = newMenuFleet(cfg.ctx,
+		func(ctx context.Context, h discover.Host, processes bool) (*sample.Stats, error) {
+			if h.Self {
+				if processes {
+					return s.full.get(ctx)
+				}
+				return s.lite.get(ctx)
+			}
+			if processes {
+				fetch := cfg.fetch
+				if fetch == nil {
+					fetch = aggregate.FetchStats
+				}
+				return fetch(ctx, &menuClient, h.IP, cfg.port, sample.MaxTopProcs)
+			}
+			return aggregate.FetchLiteStats(ctx, &menuClient, h.IP, cfg.port)
+		},
+		func(ctx context.Context, h discover.Host) bool {
+			if h.Self {
+				return true
+			}
+			url := fmt.Sprintf("http://%s:%d/health", h.IP, cfg.port)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+			if err != nil {
+				return false
+			}
+			resp, err := menuClient.Do(req)
+			if err != nil {
+				return false
+			}
+			defer resp.Body.Close()
+			// Health bodies are small. Drain a bounded amount for connection reuse.
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			return resp.StatusCode == http.StatusOK
+		},
+	)
 
 	s.mux.HandleFunc("GET /stats", s.handleStats)
 	s.mux.HandleFunc("GET /fleet", s.handleFleet)
@@ -159,7 +204,29 @@ func (s *server) handleFleet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, errors.New("fleet is served to loopback clients only"))
 		return
 	}
-	report, err := s.fleet.get(r.Context())
+	var report *aggregate.Report
+	var err error
+	if r.URL.Query().Get("mode") == "menu" {
+		hosts, discoverErr := s.hosts.get(r.Context())
+		note, disconnected := s.hosts.condition()
+		if discoverErr != nil {
+			note = "tailscale unavailable (" + discoverErr.Error() + "); local sample only"
+		}
+		if r.Context().Err() != nil {
+			return
+		}
+		report = s.menu.report(hosts, note, r.URL.Query()["procs"])
+		report.TailnetDisconnected = disconnected
+		if report.TailnetDisconnected {
+			for i := range report.Hosts {
+				if report.Hosts[i].Source != "local" {
+					report.Hosts[i].Status = "pending"
+				}
+			}
+		}
+	} else {
+		report, err = s.fleet.get(r.Context())
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -217,7 +284,7 @@ func Run(ctx context.Context, port int) error {
 		log.Printf("tailmon agent: cannot lower priority (%v)", err)
 	}
 	srv := &http.Server{
-		Handler:           Handler(),
+		Handler:           newServer(config{ctx: ctx}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,

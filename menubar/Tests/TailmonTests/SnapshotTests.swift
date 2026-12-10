@@ -22,9 +22,12 @@ final class SnapshotTests: XCTestCase {
         // The installed app's registry, so offline fleet members show too.
         model.preloadAgents(UserDefaults(suiteName: "com.bosphorify.tailmon.menubar")?
             .stringArray(forKey: "agentHosts") ?? [])
-        for i in 0..<2 { // two reports ~2s apart so the rates line has numbers
-            if i > 0 { try await Task.sleep(nanoseconds: 2_100_000_000) }
-            let (data, _) = try await URLSession.shared.data(from: FleetModel.fleetURL)
+        model.menuOpen = true
+        // The production menu serves completed readings: cold fetch, process
+        // selection after the cards arrive, then the selected full sample.
+        for i in 0..<3 {
+            if i > 0 { try await Task.sleep(for: .seconds(2.1)) }
+            let (data, _) = try await URLSession.shared.data(from: model.fleetRequestURL())
             model.apply(try tailmonJSONDecoder().decode(Report.self, from: data))
         }
         try render(model, "/tmp/tailmon-dropdown-live.png")
@@ -98,6 +101,11 @@ final class SnapshotTests: XCTestCase {
         let tiff = try XCTUnwrap(img.tiffRepresentation)
         let png = try XCTUnwrap(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
         try png.write(to: URL(fileURLWithPath: path))
-        XCTAssertGreaterThan(img.size.height, 200)
+        XCTAssertEqual(img.size.width, 340, accuracy: 1)
+        let count = model.editing ? model.arrangedHosts.count : model.shownHosts.count
+        let row = model.editing ? EditList.rowHeight : CardLayout.lineHeight
+        let spacing = model.editing ? EditList.spacing : CardLayout.spacing
+        let minimum = 20 + 16 + CardLayout.spacing + CGFloat(count) * row + CGFloat(max(0, count - 1)) * spacing
+        XCTAssertGreaterThanOrEqual(img.size.height + 1, minimum)
     }
 }
