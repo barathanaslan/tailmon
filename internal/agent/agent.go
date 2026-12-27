@@ -21,6 +21,7 @@ import (
 	"github.com/barathanaslan/tailmon/internal/discover"
 	"github.com/barathanaslan/tailmon/internal/port"
 	"github.com/barathanaslan/tailmon/internal/sample"
+	"github.com/barathanaslan/tailmon/internal/sources"
 	"github.com/barathanaslan/tailmon/internal/version"
 )
 
@@ -55,19 +56,21 @@ type config struct {
 	port        int
 	fetch       func(ctx context.Context, client *http.Client, ip string, port, top int) (*sample.Stats, error)
 	discoverTTL time.Duration // tests: how soon the list is asked for again
+	sources     func() ([]sources.Source, error)
 }
 
 // server holds the agent's bounded state: one cached full sample, one cached
 // lite sample, the last list of tailnet machines, one cached fleet report,
 // and one probe verdict per peer.
 type server struct {
-	mux    *http.ServeMux
-	full   *flight[*sample.Stats]
-	lite   *flight[*sample.Stats]
-	hosts  *roster
-	fleet  *flight[*aggregate.Report]
-	menu   *menuFleet
-	client *http.Client
+	mux     *http.ServeMux
+	full    *flight[*sample.Stats]
+	lite    *flight[*sample.Stats]
+	hosts   *roster
+	fleet   *flight[*aggregate.Report]
+	menu    *menuFleet
+	sources *menuSources
+	client  *http.Client
 }
 
 // Handler returns the agent's HTTP handler:
@@ -89,7 +92,11 @@ func newServer(cfg config) *server {
 	if cfg.discoverTTL == 0 {
 		cfg.discoverTTL = discoverTTL
 	}
+	if cfg.sources == nil {
+		cfg.sources = func() ([]sources.Source, error) { return sources.Load(sources.Path()) }
+	}
 	s := &server{mux: http.NewServeMux()}
+	s.sources = newMenuSources(cfg.ctx, cfg.sources, sources.Run)
 	s.full = newFlight(cacheTTL, sampleTimeout, func(ctx context.Context) (*sample.Stats, error) {
 		return sample.CollectTop(ctx, sample.MaxTopProcs)
 	})
@@ -223,6 +230,11 @@ func (s *server) handleFleet(w http.ResponseWriter, r *http.Request) {
 					report.Hosts[i].Status = "pending"
 				}
 			}
+		}
+		// Sources belong to this machine's own menu. A proxy in front of the
+		// agent (tailscale serve) also connects from loopback, but says for whom.
+		if r.Header.Get("X-Forwarded-For") == "" {
+			report.Hosts = append(report.Hosts, s.sources.results()...)
 		}
 	} else {
 		report, err = s.fleet.get(r.Context())

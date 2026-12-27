@@ -647,3 +647,13 @@ repo rename; later phases: ports/ssh/tmux insight, Windows tray.
 - Handles over 40 samples: +34, against +42 for 0.4.6 in the same run, so the
   growth is not from the GPU reader. The sample and agent tests, soak
   included, pass on Windows. Runs as a SYSTEM task there.
+
+## 2026-12-27 — v0.4.8 machines read by a local command
+
+- `sources.json` lists commands that print a machine's stats. The agent runs
+  them for this Mac's menu only, at their own interval, while the menu is open.
+  The card keeps the last reading, dimmed and with its age, until the next one.
+- Tests cover an hour with the menu closed, failure and recovery, a restarted
+  agent, output limits, a hung command, and that neither a forwarded request
+  nor the plain fleet report contains these machines.
+- Installed on the mini with two sources at 60 s: one reading each per minute.

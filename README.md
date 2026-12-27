@@ -109,6 +109,24 @@ tailmon version
 ssh user@some-windows-box "tailmon.exe sample"
 ```
 
+## Machines without an agent
+
+The menu can also show machines that run no agent, or are not on the tailnet:
+a command on your Mac prints their stats and Tailmon draws them like any other
+device. List the commands in `~/Library/Application Support/Tailmon/sources.json`
+(only you may be able to write it):
+
+```json
+{"sources": [{"name": "server", "command": ["/path/to/reader", "server"], "interval_sec": 60}]}
+```
+
+The command prints one JSON document in the `tailmon sample` format and gets 20
+seconds. It runs when the menu opens and then every `interval_sec` (default 60)
+while it stays open, never while it is closed. The last reading stays on
+screen, dimmed and with its age, until the next one is in. These machines are
+shown on this Mac only: they are in neither `tailmon json` nor anything the
+agent tells other devices.
+
 ## TUI
 
 One card per host: CPU bar, RAM bar with memory-pressure color, GPU util (+

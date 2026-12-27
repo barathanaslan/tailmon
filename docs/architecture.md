@@ -24,6 +24,7 @@ Packages:
 | `cmd/tailmon` | subcommand dispatch: TUI (default), `agent`, `sample`, `json`, `version` |
 | `internal/sample` | one bounded snapshot of the local machine (platform files per OS) |
 | `internal/agent` | HTTP server, single-flight 1s caches (full, lite, fleet; 10s discovery); soak test lives here |
+| `internal/sources` | machines read by a local command (`sources.json`): the list and one bounded run |
 | `internal/port` | the agent port (7020), shared by agent and aggregate |
 | `internal/discover` | `tailscale status --json` → Self + agent-capable peers |
 | `internal/aggregate` | parallel fan-out used by `tailmon json`, the TUI and the agent's `/fleet` |
@@ -137,6 +138,14 @@ v1 leaked memory on a MacBook for about ten days. v2's hard rules:
   per host and the original sample timestamp. Last reading of
   every non-removable disk persisted per host (UserDefaults, pruned after 30
   days unseen) so a sleeping/disabled drive still shows.
+- Sources (`internal/agent/menu_sources.go`): the machines of `sources.json` are
+  added to the menu report only, and not when the request carries
+  `X-Forwarded-For` (a `tailscale serve` in front of the agent also connects
+  from loopback). Report-driven like the peers: at most one command per source,
+  each at its own interval, 15 s after a failure. `refresh_sec` in the result
+  tells the app to keep the card with its last reading, dimmed and with its
+  age, whatever the status; `unreachable` follows two failures in a row. They
+  have no IP, so the closed-menu probes and letters never touch them.
 - The window is sized to the content synchronously in the layout pass
   (`WindowHeightFitter`), with animations off, so toggling processes never
   draws a wrong-size frame.

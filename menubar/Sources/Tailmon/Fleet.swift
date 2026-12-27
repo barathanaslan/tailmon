@@ -499,7 +499,14 @@ final class FleetModel: ObservableObject {
         var next = hosts
         var changed = false
         for i in next.indices {
-            if next[i].source != "local" {
+            if next[i].keepsLastReading {
+                // The agent alone judges these; without a current report nobody does.
+                let current = receivedAt.map { now.timeIntervalSince($0) <= Self.menuEvidenceLifetime } ?? false
+                if !(networkAvailable && current), next[i].presence != .unknown {
+                    next[i].status = DevicePresence.unknown.rawValue
+                    changed = true
+                }
+            } else if next[i].source != "local" {
                 let status = displayedPresence(HostKey.of(next[i]), now: now)
                 if next[i].presence != status {
                     if status == .live { next[i].stats = nil } // wait for a new sample after recovery
@@ -633,7 +640,9 @@ final class FleetModel: ObservableObject {
                 next.statsReceivedAt = old.statsReceivedAt
                 next.statsStale = true
             }
-            if host.source != "local" {
+            if host.keepsLastReading {
+                if !networkAvailable { next.status = DevicePresence.unknown.rawValue }
+            } else if host.source != "local" {
                 let key = HostKey.of(host)
                 // 0.4.5 has cached samples but no presence timestamp. Its stale
                 // green cannot be renewed just because another report arrived.
@@ -793,7 +802,7 @@ final class FleetModel: ObservableObject {
 
     // MARK: - Arrangement (order, hidden devices, one-line cards)
 
-    func isCard(_ h: HostResult) -> Bool { h.isLive && h.stats != nil }
+    func isCard(_ h: HostResult) -> Bool { (h.isLive || h.keepsLastReading) && h.stats != nil }
 
     func isHidden(_ h: HostResult) -> Bool { arrangement.hidden.contains(HostKey.of(h)) }
 

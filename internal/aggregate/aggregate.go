@@ -29,14 +29,19 @@ const (
 	StatusLive    = "live"     // agent (or in-process local sample) answered
 	StatusNoAgent = "no-agent" // host online but :7020 closed / errored
 	StatusOffline = "offline"  // tailscale says offline and the agent does not answer
+	// StatusUnreachable: a source's command keeps failing (menu report only).
+	StatusUnreachable = "unreachable"
 )
+
+// SourceCommand marks a machine read by a local command (package sources).
+const SourceCommand = "command"
 
 type HostResult struct {
 	Host   string        `json:"host"`
 	IP     string        `json:"ip,omitempty"`
 	OS     string        `json:"os,omitempty"`
 	Status string        `json:"status"`
-	Source string        `json:"source,omitempty"` // "local" (in-process) or "agent"
+	Source string        `json:"source,omitempty"` // "local" (in-process), "agent" or "command"
 	Error  string        `json:"error,omitempty"`
 	Stats  *sample.Stats `json:"stats"`
 
@@ -45,6 +50,7 @@ type HostResult struct {
 	StatsReceivedAt    *time.Time `json:"stats_received_at,omitempty"`
 	StatsStale         bool       `json:"stats_stale,omitempty"`
 	ProcessesCollected *bool      `json:"processes_collected,omitempty"`
+	RefreshSec         int        `json:"refresh_sec,omitempty"` // a source's time between readings
 }
 
 type Report struct {

@@ -240,10 +240,13 @@ struct HostCard: View {
     /// The OS only: the owner knows their hardware (chip/GPU names are in
     /// the tooltips).
     private func subtitle(_ s: Stats) -> String {
-        Fmt.osName(result.os ?? s.os)
+        [Fmt.osName(result.os ?? s.os), result.readingNote(at: Date())].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func agentTooltip(_ s: Stats) -> String {
+        if let every = result.refreshSec {
+            return "\(result.sampleAge(at: Date())) · \(every) saniyede bir okunur"
+        }
         var parts = result.hasStaleStats ? [result.sampleAge(at: Date()), "tailmon ajanı"] : ["tailmon ajanı"]
         if let v = s.agent?.version { parts.append(v) }
         if let rss = s.agent?.rssMb { parts.append(String(format: "%.0f MB", rss)) }
@@ -546,7 +549,7 @@ struct LineCard: View {
                 HStack(spacing: 7) {
                     metric("CPU", s.cpu.percent)
                     metric("RAM", ramPct(s))
-                    if let g = s.gpu?.first?.utilPct { metric("GPU", g) }
+                    if let g = s.gpuPct { metric("GPU", g) }
                 }
                 .fixedSize()
                 .opacity(result.muteMetrics(at: Date()) ? 0.68 : 1)

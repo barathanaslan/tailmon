@@ -66,7 +66,7 @@ struct HostResult: Decodable, Identifiable {
     var host: String
     var ip: String?
     var os: String?
-    var status: String // pending | live | no-agent | offline
+    var status: String // pending | live | no-agent | offline | unreachable
     var source: String?
     var error: String?
     var stats: Stats?
@@ -74,6 +74,13 @@ struct HostResult: Decodable, Identifiable {
     var statsReceivedAt: String?
     var statsStale: Bool?
     var processesCollected: Bool?
+    /// Set for a machine read by a local command (the agent's sources.json):
+    /// the seconds between two readings.
+    var refreshSec: Int?
+
+    /// Read once in a while, so the last reading stays on screen, dimmed and
+    /// with its age, until the next one is in.
+    var keepsLastReading: Bool { refreshSec != nil }
 
     var hasStaleStats: Bool { stats != nil && (statsStale == true || !isLive) }
 
@@ -86,6 +93,14 @@ struct HostResult: Decodable, Identifiable {
     func sampleAge(at now: Date) -> String {
         let date = statsReceivedAt.flatMap(parseISODate) ?? stats?.sampledDate
         return date.map { "Son ölçüm " + Fmt.age(now.timeIntervalSince($0)) } ?? "Son ölçüm"
+    }
+
+    /// "12 sn önce", with "ulaşılamıyor" in front when the readings fail. Nil
+    /// for devices whose numbers are always seconds old.
+    func readingNote(at now: Date) -> String? {
+        guard keepsLastReading, let date = statsReceivedAt.flatMap(parseISODate) ?? stats?.sampledDate else { return nil }
+        let age = Fmt.age(now.timeIntervalSince(date))
+        return presence == .unreachable ? "ulaşılamıyor · " + age : age
     }
 
     // Host names are not unique on a tailnet (a cloned machine can share its
@@ -227,6 +242,12 @@ struct Stats: Decodable {
     }
 
     var sampledDate: Date? { sampledAt.flatMap(parseISODate) }
+
+    /// One number for the one-line card: the average over the machine's GPUs.
+    var gpuPct: Double? {
+        let known = (gpu ?? []).compactMap(\.utilPct)
+        return known.isEmpty ? nil : known.reduce(0, +) / Double(known.count)
+    }
 }
 
 /// Parses the agent's RFC 3339 timestamps (with or without fractional seconds).
