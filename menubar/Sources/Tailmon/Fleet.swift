@@ -24,7 +24,11 @@ final class FleetModel: ObservableObject {
     @Published var iconImage: NSImage?
     @Published private(set) var report: Report?
     /// Hosts to show: report.hosts minus nodes that never ran an agent.
-    @Published private(set) var hosts: [HostResult] = []
+    @Published private(set) var hosts: [HostResult] = [] {
+        didSet { noteSilent(hosts) }
+    }
+    /// Devices whose last confirmed state was silence: the list's lower group.
+    private var silent: Set<String> = []
     @Published private(set) var fleetError: String?
     @Published private(set) var receivedAt: Date?
     @Published private(set) var rates: [String: Rates] = [:]
@@ -764,6 +768,7 @@ final class FleetModel: ObservableObject {
     func restore(_ r: Report, saved: Date) {
         report = r
         receivedAt = saved
+        noteSilent(r.hosts) // the saved states, before they turn unknown
         hosts = agents.visible(r.hosts).map {
             var host = $0
             host.status = host.source == "local" ? "live" : DevicePresence.unknown.rawValue
@@ -810,11 +815,20 @@ final class FleetModel: ObservableObject {
     /// Every fleet device in the user's order: the edit list.
     var arrangedHosts: [HostResult] { arrangement.sorted(hosts) }
 
-    /// What the dropdown lists: cards first, then the offline lines, each
-    /// group in the user's order, hidden devices left out.
+    /// What the dropdown lists: the devices that answer first, then the silent
+    /// ones, each group in the user's order, hidden devices left out. A device
+    /// not confirmed yet (the menu just opened) stays where it was, so the list
+    /// does not reorder itself while the answers come in.
     var shownHosts: [HostResult] {
         let shown = arrangement.shown(hosts)
-        return shown.filter(isCard) + shown.filter { !isCard($0) }
+        func isLow(_ h: HostResult) -> Bool { !h.keepsLastReading && silent.contains(HostKey.of(h)) }
+        return shown.filter { !isLow($0) } + shown.filter(isLow)
+    }
+
+    private func noteSilent(_ hosts: [HostResult]) {
+        for h in hosts where h.presence != .unknown {
+            if h.isLive { silent.remove(HostKey.of(h)) } else { silent.insert(HostKey.of(h)) }
+        }
     }
 
     var hiddenCount: Int { hosts.filter(isHidden).count }

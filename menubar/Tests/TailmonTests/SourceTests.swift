@@ -6,6 +6,40 @@ import XCTest
 final class SourceTests: XCTestCase {
     private let start = Date(timeIntervalSince1970: 1_820_000_000)
 
+    /// The menu opens with peers unconfirmed and sources holding old numbers:
+    /// nobody changes places, neither then nor when the answers come in.
+    @MainActor
+    func testOrderHoldsWhileTheMenuOpens() throws {
+        let model = FleetModel(preview: true)
+        model.preloadAgents(["100.64.0.1", "100.64.0.2", "100.64.0.3", "name:far"])
+        let stats = #"{"schema":1,"host":"x","os":"linux","cpu":{"percent":7,"cores":4},"mem":{"total_mb":100,"used_mb":40}}"#
+        func report(box: String, off: String, far: String) throws -> Report {
+            let json = #"""
+            {"schema":1,"hosts":[
+              {"host":"mini","ip":"100.64.0.1","status":"live","source":"local","stats":\#(stats)},
+              {"host":"off","ip":"100.64.0.3","status":"\#(off)","stats":null},
+              {"host":"box","ip":"100.64.0.2","status":"\#(box)","source":"agent","stats":\#(stats)},
+              {"host":"far","status":"\#(far)","source":"command","refresh_sec":60,"stats":\#(stats)}]}
+            """#
+            return try tailmonJSONDecoder().decode(Report.self, from: Data(json.utf8))
+        }
+        let order = ["mini", "box", "far", "off"]
+        let fresh = try report(box: "live", off: "offline", far: "live")
+        model.apply(fresh, now: start)
+        XCTAssertEqual(model.shownHosts.map(\.host), order)
+        model.apply(try report(box: "pending", off: "pending", far: "pending"), now: start.addingTimeInterval(3600))
+        XCTAssertEqual(model.shownHosts.map(\.host), order, "just opened")
+        model.apply(fresh, now: start.addingTimeInterval(3602))
+        XCTAssertEqual(model.shownHosts.map(\.host), order, "answered")
+        model.apply(try report(box: "offline", off: "live", far: "unreachable"), now: start.addingTimeInterval(3610))
+        XCTAssertEqual(model.shownHosts.map(\.host), ["mini", "off", "far", "box"], "a confirmed change moves")
+
+        let relaunched = FleetModel(preview: true)
+        relaunched.preloadAgents(["100.64.0.1", "100.64.0.2", "100.64.0.3", "name:far"])
+        relaunched.restore(fresh, saved: start)
+        XCTAssertEqual(relaunched.shownHosts.map(\.host), order, "relaunched")
+    }
+
     @MainActor
     func testLastReadingStaysUntilTheNextOne() throws {
         let model = FleetModel(preview: true)
