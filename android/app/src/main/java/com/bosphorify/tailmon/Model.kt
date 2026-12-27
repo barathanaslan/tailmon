@@ -14,7 +14,7 @@ object Prefs {
      * tailmon agent. Serve answers by host name, and the phone has no MagicDNS, so the app
      * connects to the address and sends the name as the Host header.
      */
-    const val DEFAULT_SOURCE = "100.64.10.4:8443 bobs-mini.example.ts.net:8443"
+    const val DEFAULT_SOURCE = BuildConfig.DEFAULT_SOURCE
     const val DEFAULT_INTERVAL = 5
 
     private fun sp(c: Context) = c.getSharedPreferences("tailmon", Context.MODE_PRIVATE)
