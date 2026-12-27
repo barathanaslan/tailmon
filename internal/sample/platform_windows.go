@@ -22,8 +22,13 @@ var nvidiaSMICandidates = []string{
 	`C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe`,
 }
 
+// collectGPUs: nvidia-smi where it works (it also knows power and fan), else
+// Windows' own view of the adapters, which covers every vendor.
 func collectGPUs(ctx context.Context) []GPU {
-	return queryNvidiaSMI(ctx, nvidiaSMICandidates)
+	if gpus := queryNvidiaSMI(ctx, nvidiaSMICandidates); len(gpus) > 0 {
+		return gpus
+	}
+	return windowsGPUs(ctx)
 }
 
 // platformDisks reports every drive letter with a nonzero size, fixed and

@@ -89,7 +89,13 @@ v1 leaked memory on a MacBook for about ten days. v2's hard rules:
   (`disk_io`, cumulative; clients compute rates).
 - Windows GPU: `nvidia-smi --query-gpu=…,power.draw,power.limit,fan.speed
   --format=csv,noheader,nounits`, trying PATH, then `C:\Windows\System32`,
-  then the NVSMI folder.
+  then the NVSMI folder. Without a working nvidia-smi (AMD, Intel): adapters,
+  memory size and temperature from the display kernel (`D3DKMT*`, gdi32),
+  utilization and memory in use from the `GPU Engine` / `GPU Adapter Memory`
+  performance counters, as in Task Manager (processes summed per engine, the
+  busiest engine is the GPU's number). One counter query stays open. Virtual
+  displays, software renderers and an integrated GPU next to a dedicated one
+  are left out. No power or fan: the vendor-neutral sources carry neither.
 - Windows disks: every drive letter (fixed + removable) via GetDriveType,
   GetVolumeInformation (label, format), GetDiskFreeSpaceEx; a fixed drive on
   the USB bus (IOCTL_STORAGE_QUERY_PROPERTY) is `external`.

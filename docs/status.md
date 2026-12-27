@@ -8,3 +8,6 @@ Menu cards, the live count and the menu-bar letters share timestamped presence
 observations. The Windows agent is compatible with this change. Details of
 the observation deadlines and degraded states are in [architecture.md](architecture.md).
 Verification and earlier deployments are in [progress.md](progress.md).
+
+The Windows agent runs a 0.4.7 build, which reads GPUs of any vendor. The previous
+exe is beside it as `tailmon-0.3.0.exe`.

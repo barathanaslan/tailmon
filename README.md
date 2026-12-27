@@ -112,7 +112,7 @@ ssh user@some-windows-box "tailmon.exe sample"
 ## TUI
 
 One card per host: CPU bar, RAM bar with memory-pressure color, GPU util (+
-VRAM/temp on NVIDIA), disk free, uptime, the remote agent's own RSS, and CPU/
+VRAM/temp where known), disk free, uptime, the remote agent's own RSS, and CPU/
 RAM sparklines. Hosts are `live` (agent answered), `no agent` (online, :7020
 closed), or `offline` (tailscale says offline and the agent does not answer —
 the flag alone is not trusted, it can be stale for shared-in devices). Keys: `q` quit · `p` pause · `r` refresh · `j/k`
@@ -166,7 +166,9 @@ into normal / warn / critical.
 
 GPU utilization on Apple Silicon comes from the IOAccelerator registry
 (`ioreg`), which needs **no root** — unlike `powermetrics`. NVIDIA data comes
-from `nvidia-smi` (PATH, then the usual install locations).
+from `nvidia-smi` (PATH, then the usual install locations). On Windows, other
+GPUs (AMD, Intel) are read from Windows itself, the way Task Manager does:
+utilization, memory and temperature, no vendor tool needed.
 
 `tailmon json` wraps per-host stats in:
 

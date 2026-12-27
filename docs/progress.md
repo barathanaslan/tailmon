@@ -635,3 +635,15 @@ repo rename; later phases: ports/ssh/tmux insight, Windows tray.
   a timestamped offline verdict for the 5090. All 52 Swift tests passed with
   live rendering enabled against the installation. The remaining Go tests
   passed with the race detector. Each Mac retains its previous bundle.
+
+## 2026-12-27 — v0.4.7 Windows GPUs of any vendor
+
+- A Windows machine with an AMD card reported `gpu: []`: the Windows reader
+  only knew `nvidia-smi`. Without a working nvidia-smi it now reads Windows'
+  own adapter list and GPU counters (`internal/sample/gpu_windows.go`).
+- Checked on an RX 9070 XT beside an integrated Radeon and a virtual display:
+  only the card is listed. Under an OpenCL load it read 26.6 % and 69.7 %
+  where Windows' counter gave 26.6 % and 69.5 %. A lite sample takes ~15 ms.
+- Handles over 40 samples: +34, against +42 for 0.4.6 in the same run, so the
+  growth is not from the GPU reader. The sample and agent tests, soak
+  included, pass on Windows. Runs as a SYSTEM task there.
