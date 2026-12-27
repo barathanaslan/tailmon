@@ -52,6 +52,39 @@ final class LiveWindowTests: XCTestCase {
         XCTAssertEqual(window.frame.maxY, top, accuracy: 0.5)
     }
 
+    /// A closed menu keeps its SwiftUI view, so only the window can tell.
+    @MainActor
+    func testMenuIsOpenOnlyWhileItsWindowIsOnScreen() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TAILMON_LIVE"] == "1")
+        let model = FleetModel(preview: true)
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 340, height: 300),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.level = .popUpMenu
+        window.contentView = NSHostingView(rootView: FleetView().environmentObject(model))
+        // Visibility changes reach a window as app events; no app loop runs here.
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.finishLaunching()
+        func wait(_ open: Bool) async -> Bool {
+            for _ in 0..<40 where model.menuOpen != open {
+                while let e = app.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) { app.sendEvent(e) }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            return model.menuOpen == open
+        }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertFalse(model.menuOpen, "built, not shown")
+        for _ in 0..<2 {
+            window.orderFrontRegardless()
+            let opened = await wait(true)
+            XCTAssertTrue(opened, "shown")
+            window.orderOut(nil)
+            let closed = await wait(false)
+            XCTAssertTrue(closed, "closed")
+        }
+    }
+
     @MainActor
     private func settle(_ host: NSView) async {
         for _ in 0..<5 {

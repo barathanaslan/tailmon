@@ -175,6 +175,7 @@ final class FleetModel: ObservableObject {
     private func menuOpenChanged() {
         if !menuOpen { editing = false }
         guard !isPreview else { return }
+        log.line(menuOpen ? "menu opened" : "menu closed")
         fleetTimer?.invalidate()
         fleetTimer = nil
         if menuOpen {

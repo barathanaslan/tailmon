@@ -138,6 +138,9 @@ v1 leaked memory on a MacBook for about ten days. v2's hard rules:
   per host and the original sample timestamp. Last reading of
   every non-removable disk persisted per host (UserDefaults, pruned after 30
   days unseen) so a sleeping/disabled drive still shows.
+- Open means the menu's window is on screen (`WindowHeightFitter`): SwiftUI
+  keeps a closed menu's view, and on macOS 27 its `onDisappear` never came, so
+  0.4.7 and earlier went on asking every 2 s after the first open.
 - Sources (`internal/agent/menu_sources.go`): the machines of `sources.json` are
   added to the menu report only, and not when the request carries
   `X-Forwarded-For` (a `tailscale serve` in front of the agent also connects

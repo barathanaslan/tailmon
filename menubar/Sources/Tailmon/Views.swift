@@ -53,9 +53,9 @@ struct FleetView: View {
         // Layout changes (a host appearing, processes toggled) apply in one
         // step: an animated content height would fight the window resize.
         .transaction { $0.animation = nil }
-        .fitWindowHeight(enabled: !snapshotMode) { model.setRoom($0) }
-        .onAppear { model.menuOpen = true }
-        .onDisappear { model.menuOpen = false }
+        // Open means the window is on screen. SwiftUI keeps the view of a closed
+        // menu, so onDisappear is no sign of it (macOS 27: it never came).
+        .fitWindowHeight(enabled: !snapshotMode, onVisible: { model.menuOpen = $0 }) { model.setRoom($0) }
     }
 
     /// The devices, in the user's order. Cards that do not fit the screen are
@@ -688,19 +688,23 @@ extension View {
     /// Keeps the MenuBarExtra window exactly as tall as the content, top edge
     /// fixed under the menu bar, and reports how much room there is below
     /// that edge on the window's screen. See WindowHeightFitter.
-    func fitWindowHeight(enabled: Bool = true, onRoom: @escaping (CGFloat) -> Void = { _ in }) -> some View {
-        modifier(FitWindowHeight(enabled: enabled, onRoom: onRoom))
+    /// onVisible follows the window: true while it can be seen, false once it is
+    /// closed or the screen is locked or asleep.
+    func fitWindowHeight(enabled: Bool = true, onVisible: @escaping (Bool) -> Void = { _ in },
+                         onRoom: @escaping (CGFloat) -> Void = { _ in }) -> some View {
+        modifier(FitWindowHeight(enabled: enabled, onVisible: onVisible, onRoom: onRoom))
     }
 }
 
 private struct FitWindowHeight: ViewModifier {
     let enabled: Bool
+    let onVisible: (Bool) -> Void
     let onRoom: (CGFloat) -> Void
 
     func body(content: Content) -> some View {
         content
             .fixedSize(horizontal: false, vertical: true)
-            .background { if enabled { WindowHeightFitter(onRoom: onRoom) } }
+            .background { if enabled { WindowHeightFitter(onVisible: onVisible, onRoom: onRoom) } }
             // While the window and the content disagree for a moment, keep
             // the content pinned to the top instead of centered: no jump.
             .frame(maxHeight: .infinity, alignment: .top)
@@ -722,21 +726,32 @@ private struct FitWindowHeight: ViewModifier {
 // distance from the window's top edge down to the bottom of the screen's
 // visible area.
 private struct WindowHeightFitter: NSViewRepresentable {
+    let onVisible: (Bool) -> Void
     let onRoom: (CGFloat) -> Void
 
-    func makeNSView(context: Context) -> FitterView { FitterView() }
-    func updateNSView(_ view: FitterView, context: Context) { view.onRoom = onRoom }
+    func makeNSView(context: Context) -> FitterView {
+        let view = FitterView()
+        view.onVisible = onVisible
+        return view
+    }
+
+    func updateNSView(_ view: FitterView, context: Context) {
+        view.onVisible = onVisible
+        view.onRoom = onRoom
+    }
 
     final class FitterView: NSView {
         var onRoom: ((CGFloat) -> Void)?
         private var reported: CGFloat?
-        private var moves: NSObjectProtocol?
+        var onVisible: ((Bool) -> Void)?
+        private var visible: Bool?
+        private var observers: [NSObjectProtocol] = []
 
         /// Kept free under the window, so it never touches the screen's edge.
         static let bottomGap: CGFloat = 8
 
         deinit {
-            if let moves { NotificationCenter.default.removeObserver(moves) }
+            observers.forEach(NotificationCenter.default.removeObserver)
         }
 
         override func setFrameSize(_ newSize: NSSize) {
@@ -746,16 +761,38 @@ private struct WindowHeightFitter: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let moves { NotificationCenter.default.removeObserver(moves) }
-            moves = nil
-            if let window {
-                moves = NotificationCenter.default.addObserver(
-                    forName: NSWindow.didMoveNotification, object: window, queue: .main
-                ) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.reportRoom() }
-                }
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            if window != nil {
+                observe(NSWindow.didMoveNotification) { $0.reportRoom() }
+                observe(NSWindow.didChangeOcclusionStateNotification) { $0.reportVisible() }
+                observe(NSWindow.didBecomeKeyNotification) { $0.reportVisible() }
+                observe(NSWindow.didResignKeyNotification) { $0.reportVisible() }
             }
+            reportVisible()
             fit()
+        }
+
+        private func observe(_ name: NSNotification.Name, _ body: @escaping @MainActor (FitterView) -> Void) {
+            observers.append(NotificationCenter.default.addObserver(
+                forName: name, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { if let self { body(self) } }
+            })
+        }
+
+        private func reportVisible() {
+            // After the current pass: the window is still being shown or hidden.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                // Key counts too: the menu is key from the click that opens it.
+                let now = self.window.map {
+                    $0.isVisible && ($0.occlusionState.contains(.visible) || $0.isKeyWindow)
+                } ?? false
+                guard now != self.visible else { return }
+                self.visible = now
+                self.onVisible?(now)
+            }
         }
 
         private func reportRoom() {
