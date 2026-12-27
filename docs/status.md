@@ -1,7 +1,6 @@
 # Current status
 
-The Mac mini runs a local 0.4.8 build (machines read by a local command, not
-released yet), the MacBook 0.4.6, both with the bundled agent. Previous bundles
+The Mac mini runs 0.4.8, the MacBook 0.4.6, both with the bundled agent. Previous bundles
 are under `~/Library/Application Support/Tailmon/Rollbacks/`.
 
 Menu cards, the live count and the menu-bar letters share timestamped presence
